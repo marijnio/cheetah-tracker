@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo } from "react";
 import {
   Search,
   RefreshCw,
@@ -29,6 +29,7 @@ import {
   resolveYahooFinanceUrl,
 } from "@/lib/ticker-mapper";
 import { getQuoteAgeInfo } from "@/lib/quote-age";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { YahooFinanceIcon } from "./icons";
 
 const GICS_SECTORS = [
@@ -105,14 +106,7 @@ export function SecuritiesView({
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    if (!isModalOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [isModalOpen]);
+  useBodyScrollLock(isModalOpen);
 
   const filteredSecurities = useMemo(() => {
     return securities.filter((s) => {

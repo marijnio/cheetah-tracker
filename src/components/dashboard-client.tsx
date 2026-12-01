@@ -32,6 +32,7 @@ import { AccountEquityModal } from "./account-equity-modal";
 import { AboutModal } from "./about-modal";
 import { BulkFxSyncModal } from "./bulk-fx-sync-modal";
 import { APP_VERSION, APP_BUILD_LABEL } from "@/lib/version";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import {
   type ComputedTrade,
   type PortfolioKPIs,
@@ -598,14 +599,7 @@ export function DashboardClient({
     }
   }, [currentTotalEquity]);
 
-  React.useEffect(() => {
-    if (!isMobileSidebarOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [isMobileSidebarOpen]);
+  useBodyScrollLock(isMobileSidebarOpen);
 
   const navMenuItems = [
     {

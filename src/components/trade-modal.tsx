@@ -25,6 +25,7 @@ import {
   resolveYahooFinanceUrl,
 } from "@/lib/ticker-mapper";
 import { getQuoteAgeInfo } from "@/lib/quote-age";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { YahooFinanceIcon } from "./icons";
 
 const GICS_SECTORS = [
@@ -113,6 +114,8 @@ export function TradeModal({
   const [fetchingEntryFx, setFetchingEntryFx] = useState(false);
   const [fetchingFx, setFetchingFx] = useState(false);
   const [syncingLiveFx, setSyncingLiveFx] = useState(false);
+
+  useBodyScrollLock(isOpen);
   const [entryFxMeta, setEntryFxMeta] = useState<string | null>(null);
   const [exitFxMeta, setExitFxMeta] = useState<string | null>(null);
 
@@ -638,10 +641,14 @@ export function TradeModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4">
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50/70">
-          <div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto overscroll-contain"
+    >
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto">
+        <div className="flex items-start justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+          <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900">
               {mode === "trim"
                 ? `Trim Position: ${initialTrade?.ticker}`
@@ -695,8 +702,10 @@ export function TradeModal({
                 </div>
               </div>
               <button
+                type="button"
                 onClick={onClose}
-                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -704,8 +713,9 @@ export function TradeModal({
 
           <form
             onSubmit={handleSubmit}
-            className="p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[85dvh] overflow-y-auto"
+            className="flex flex-col flex-1 min-h-0"
           >
+            <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto flex-1 min-h-0 overscroll-contain">
             {/* Connected Security Information */}
             {mode === "close" || mode === "trim" ? (
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4">
@@ -1353,8 +1363,9 @@ export function TradeModal({
                 )}
               </div>
             )}
+            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-white shrink-0">
               <div>
                 {initialTrade && onDeleteTrade && (
                   <button
