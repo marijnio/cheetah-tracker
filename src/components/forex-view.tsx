@@ -22,6 +22,7 @@ import type {
 } from "@/lib/db/schema";
 import { resolveYahooFinanceUrl } from "@/lib/ticker-mapper";
 import { getQuoteAgeInfo } from "@/lib/quote-age";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { YahooFinanceIcon } from "./icons";
 
 interface ForexViewProps {
@@ -67,6 +68,8 @@ export function ForexView({
   const [histDate, setHistDate] = useState("2026-09-28");
   const [histResult, setHistResult] = useState<number | null>(null);
   const [isFetchingHist, setIsFetchingHist] = useState(false);
+
+  useBodyScrollLock(isModalOpen);
 
   const openCreateModal = () => {
     setEditingPair(null);
@@ -466,147 +469,158 @@ export function ForexView({
 
       {/* Add / Edit Forex Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/70">
-              <h3 className="text-base font-bold text-slate-900">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto overscroll-contain"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto">
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
+              <h3 className="text-base font-bold text-slate-900 min-w-0">
                 {editingPair
                   ? `Edit Forex Pair: ${editingPair.pairLabel}`
                   : "Add Currency Pair (to EUR)"}
               </h3>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100"
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 shrink-0 cursor-pointer"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleModalSubmit} className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Source Currency *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={3}
-                    placeholder="USD, CAD, SEK..."
-                    value={fromCurrency}
-                    onChange={(e) => handleFromCurrencyChange(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Base Currency
-                  </label>
-                  <input
-                    type="text"
-                    disabled
-                    value="EUR (€)"
-                    className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-2 text-sm font-semibold text-slate-500"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Live Quote Provider
-                </label>
-                <select
-                  value={liveProvider}
-                  onChange={(e) =>
-                    setLiveProvider(e.target.value as FxProviderType)
-                  }
-                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
-                >
-                  <option value="YAHOO">Yahoo Finance (e.g. USDEUR=X)</option>
-                  <option value="FRANKFURTER">
-                    Frankfurter API (ECB Daily Reference)
-                  </option>
-                  <option value="MANUAL">Manual Rate Entry</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-600">
-                      Yahoo FX Symbol
+            <form
+              onSubmit={handleModalSubmit}
+              className="flex flex-col flex-1 min-h-0"
+            >
+              <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Source Currency *
                     </label>
-                    {yahooSymbol.trim() && (
-                      <a
-                        href={resolveYahooFinanceUrl(yahooSymbol)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-600 hover:text-purple-700"
-                        title="Open Yahoo Finance quote page"
-                      >
-                        <YahooFinanceIcon className="w-3 h-3" />
-                        <span>Yahoo Finance ↗</span>
-                      </a>
-                    )}
+                    <input
+                      type="text"
+                      required
+                      maxLength={3}
+                      placeholder="USD, CAD, SEK..."
+                      value={fromCurrency}
+                      onChange={(e) => handleFromCurrencyChange(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
                   </div>
-                  <input
-                    type="text"
-                    placeholder="USDEUR=X"
-                    value={yahooSymbol}
-                    onChange={(e) =>
-                      setYahooSymbol(e.target.value.toUpperCase())
-                    }
-                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Base Currency
+                    </label>
+                    <input
+                      type="text"
+                      disabled
+                      value="EUR (€)"
+                      className="w-full bg-slate-100 border border-slate-200 rounded-lg px-3 py-2 text-sm font-semibold text-slate-500"
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Rate to € (1 {fromCurrency} = €)
+                    Live Quote Provider
                   </label>
-                  <input
-                    type="number"
-                    step="any"
-                    required
-                    value={latestRate}
-                    onChange={(e) => setLatestRate(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm tabular-nums text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
+                  <select
+                    value={liveProvider}
+                    onChange={(e) =>
+                      setLiveProvider(e.target.value as FxProviderType)
+                    }
+                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                  >
+                    <option value="YAHOO">Yahoo Finance (e.g. USDEUR=X)</option>
+                    <option value="FRANKFURTER">
+                      Frankfurter API (ECB Daily Reference)
+                    </option>
+                    <option value="MANUAL">Manual Rate Entry</option>
+                  </select>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Yahoo FX Symbol
+                      </label>
+                      {yahooSymbol.trim() && (
+                        <a
+                          href={resolveYahooFinanceUrl(yahooSymbol)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-600 hover:text-purple-700"
+                          title="Open Yahoo Finance quote page"
+                        >
+                          <YahooFinanceIcon className="w-3 h-3" />
+                          <span>Yahoo Finance ↗</span>
+                        </a>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="USDEUR=X"
+                      value={yahooSymbol}
+                      onChange={(e) =>
+                        setYahooSymbol(e.target.value.toUpperCase())
+                      }
+                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-mono uppercase text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Rate to € (1 {fromCurrency} = €)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={latestRate}
+                      onChange={(e) => setLatestRate(e.target.value)}
+                      className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm tabular-nums text-slate-900 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Historical Close Rate Provider
+                  </label>
+                  <select
+                    value={historicalProvider}
+                    onChange={(e) =>
+                      setHistoricalProvider(e.target.value as FxProviderType)
+                    }
+                    className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                  >
+                    <option value="FRANKFURTER">
+                      Frankfurter API (Official ECB Historical)
+                    </option>
+                    <option value="MANUAL">Manual Entry</option>
+                  </select>
+                </div>
+
+                {liveProvider !== "MANUAL" && (
+                  <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncNow}
+                      onChange={(e) => setSyncNow(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Sync live FX rate immediately upon saving</span>
+                  </label>
+                )}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Historical Close Rate Provider
-                </label>
-                <select
-                  value={historicalProvider}
-                  onChange={(e) =>
-                    setHistoricalProvider(e.target.value as FxProviderType)
-                  }
-                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
-                >
-                  <option value="FRANKFURTER">
-                    Frankfurter API (Official ECB Historical)
-                  </option>
-                  <option value="MANUAL">Manual Entry</option>
-                </select>
-              </div>
-
-              {liveProvider !== "MANUAL" && (
-                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={syncNow}
-                    onChange={(e) => setSyncNow(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600"
-                  />
-                  <span>Sync live FX rate immediately upon saving</span>
-                </label>
-              )}
-
-              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-3 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-white shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
