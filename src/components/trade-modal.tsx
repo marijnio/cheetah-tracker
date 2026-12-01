@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import {
   X,
+  Plus,
   Calculator,
   RefreshCw,
   ShieldCheck,
@@ -16,6 +17,7 @@ import type { ComputedTrade } from "@/lib/trade-math";
 import type { TrimTradeInput } from "@/lib/client-portfolio-store";
 import type {
   NewTradeInput,
+  NewSecurityInput,
   SecurityRecord,
   ForexPairRecord,
 } from "@/lib/db/schema";
@@ -27,6 +29,7 @@ import {
 import { getQuoteAgeInfo } from "@/lib/quote-age";
 import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import { YahooFinanceIcon } from "./icons";
+import { SecurityModal } from "./security-modal";
 
 const GICS_SECTORS = [
   "Information Technology",
@@ -44,6 +47,23 @@ const GICS_SECTORS = [
 ];
 
 const CURRENCIES = ["USD", "EUR", "CAD", "SEK", "DKK", "GBP"];
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  CAD: "CA$",
+  SEK: "kr ",
+  DKK: "kr ",
+  GBP: "£",
+};
+
+function formatQuotePrice(price: number, ccy: string): string {
+  const sym = CURRENCY_SYMBOLS[ccy.toUpperCase()] ?? `${ccy.toUpperCase()} `;
+  return `${sym}${price.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  })}`;
+}
 
 interface TradeModalProps {
   isOpen: boolean;
@@ -65,6 +85,12 @@ interface TradeModalProps {
   cashBalance?: number;
   mode?: "create" | "edit" | "close" | "trim";
   onNavigateToSecurities?: () => void;
+  onCreateSecurity?: (
+    data: NewSecurityInput & { syncQuoteNow?: boolean }
+  ) => Promise<SecurityRecord | void>;
+  onSyncSecurityQuote?: (
+    securityId: number
+  ) => Promise<{ security: SecurityRecord | null; error?: string }>;
   onOpenPositionSizer?: (params?: {
     securityId?: number;
     buyPrice?: number;
@@ -87,6 +113,8 @@ export function TradeModal({
   cashBalance,
   mode = "create",
   onNavigateToSecurities,
+  onCreateSecurity,
+  onSyncSecurityQuote,
   onOpenPositionSizer,
   onSyncLiveFx,
 }: TradeModalProps) {
@@ -114,6 +142,9 @@ export function TradeModal({
   const [fetchingEntryFx, setFetchingEntryFx] = useState(false);
   const [fetchingFx, setFetchingFx] = useState(false);
   const [syncingLiveFx, setSyncingLiveFx] = useState(false);
+  const [syncingQuote, setSyncingQuote] = useState(false);
+  const [quoteSyncError, setQuoteSyncError] = useState<string | null>(null);
+  const [isAddSecurityOpen, setIsAddSecurityOpen] = useState(false);
 
   useBodyScrollLock(isOpen);
   const [entryFxMeta, setEntryFxMeta] = useState<string | null>(null);
@@ -123,6 +154,9 @@ export function TradeModal({
   const exitAbortRef = useRef<AbortController | null>(null);
   const entryFxTouchedDateRef = useRef<string | null>(null);
   const exitFxTouchedDateRef = useRef<string | null>(null);
+  const buyPriceTouchedRef = useRef<boolean>(false);
+  const stopLossTouchedRef = useRef<boolean>(false);
+  const manualLatestTouchedRef = useRef<boolean>(false);
 
   const getForexPairForCurrency = (ccy: string): ForexPairRecord | undefined => {
     const upper = ccy.toUpperCase();
@@ -238,11 +272,17 @@ export function TradeModal({
     if (!isOpen) {
       entryAbortRef.current?.abort();
       exitAbortRef.current?.abort();
+      setIsAddSecurityOpen(false);
+      setQuoteSyncError(null);
       return;
     }
     const todayStr = new Date().toISOString().slice(0, 10);
     entryFxTouchedDateRef.current = null;
     exitFxTouchedDateRef.current = null;
+    buyPriceTouchedRef.current = Boolean(initialSizing?.buyPrice);
+    stopLossTouchedRef.current = Boolean(initialSizing?.initialStopLoss);
+    manualLatestTouchedRef.current = false;
+    setQuoteSyncError(null);
     setEntryFxMeta(null);
     setExitFxMeta(null);
     setDeductFromCash(!initialTrade && mode === "create");
@@ -434,30 +474,109 @@ export function TradeModal({
 
   if (!isOpen) return null;
 
-  const handleSelectSecurity = (val: string) => {
-    setSelectedSecurityId(val);
-    if (!val) return;
-    const sec = securities.find((s) => String(s.id) === val);
-    if (sec) {
-      const prevCcy = currency;
-      const rateStr = String(getFxRateForCurrency(sec.currency));
-      setTicker(sec.ticker);
-      setGicsSector(sec.gicsSector);
-      setCurrency(sec.currency);
-      setEntryFxRateToEur(rateStr);
-      setFxRateToEur(rateStr);
-      if (!initialTrade && sec.latestPrice !== null) {
+  const selectedSecurity =
+    selectedSecurityId && selectedSecurityId !== "NEW"
+      ? securities.find((s) => String(s.id) === selectedSecurityId) ?? null
+      : null;
+
+  const dailyChangePct =
+    selectedSecurity &&
+    selectedSecurity.latestPrice !== null &&
+    selectedSecurity.previousClose !== null &&
+    selectedSecurity.previousClose > 0
+      ? ((selectedSecurity.latestPrice - selectedSecurity.previousClose) /
+          selectedSecurity.previousClose) *
+        100
+      : null;
+
+  const applySelectedSecurity = (sec: SecurityRecord) => {
+    const prevCcy = currency;
+    const rateStr = String(getFxRateForCurrency(sec.currency));
+    setSelectedSecurityId(String(sec.id));
+    setTicker(sec.ticker);
+    setGicsSector(sec.gicsSector);
+    setCurrency(sec.currency);
+    setEntryFxRateToEur(rateStr);
+    setFxRateToEur(rateStr);
+    setQuoteSyncError(null);
+
+    if (!initialTrade) {
+      buyPriceTouchedRef.current = false;
+      stopLossTouchedRef.current = false;
+      manualLatestTouchedRef.current = false;
+      if (sec.latestPrice !== null) {
         setBuyPrice(String(sec.latestPrice));
         setInitialStopLoss((sec.latestPrice * 0.94).toFixed(2));
         setManualLatestPrice(String(sec.latestPrice));
+      } else {
+        setBuyPrice("");
+        setInitialStopLoss("");
+        setManualLatestPrice("");
       }
-      if (
-        sec.currency.toUpperCase() !== "EUR" &&
-        (!initialTrade || sec.currency.toUpperCase() !== prevCcy.toUpperCase())
-      ) {
-        entryFxTouchedDateRef.current = null;
-        void runEntryFxLookup(sec.currency, startDate);
+    }
+    if (
+      sec.currency.toUpperCase() !== "EUR" &&
+      (!initialTrade || sec.currency.toUpperCase() !== prevCcy.toUpperCase())
+    ) {
+      entryFxTouchedDateRef.current = null;
+      void runEntryFxLookup(sec.currency, startDate);
+    }
+  };
+
+  const handleSelectSecurity = (val: string) => {
+    setSelectedSecurityId(val);
+    setQuoteSyncError(null);
+    if (!val) return;
+    const sec = securities.find((s) => String(s.id) === val);
+    if (sec) {
+      applySelectedSecurity(sec);
+    }
+  };
+
+  const handleRefreshSecurityQuote = async () => {
+    if (!selectedSecurity || !onSyncSecurityQuote) return;
+    setSyncingQuote(true);
+    setQuoteSyncError(null);
+    try {
+      const result = await onSyncSecurityQuote(selectedSecurity.id);
+      if (result.error) {
+        setQuoteSyncError(result.error);
+        return;
       }
+      const updated = result.security;
+      if (updated && updated.latestPrice !== null) {
+        const freshPriceStr = String(updated.latestPrice);
+        if (!initialTrade && mode === "create") {
+          if (!manualLatestTouchedRef.current) {
+            setManualLatestPrice(freshPriceStr);
+          }
+          if (!buyPriceTouchedRef.current) {
+            setBuyPrice(freshPriceStr);
+            if (!stopLossTouchedRef.current) {
+              setInitialStopLoss((updated.latestPrice * 0.94).toFixed(2));
+            }
+          }
+        }
+      }
+    } catch (err) {
+      setQuoteSyncError(
+        err instanceof Error ? err.message : "Failed to fetch latest quote"
+      );
+    } finally {
+      setSyncingQuote(false);
+    }
+  };
+
+  const handleUseQuoteAsBuyPrice = () => {
+    if (!selectedSecurity || selectedSecurity.latestPrice === null) return;
+    const priceStr = String(selectedSecurity.latestPrice);
+    setBuyPrice(priceStr);
+    buyPriceTouchedRef.current = false;
+    if (!stopLossTouchedRef.current) {
+      setInitialStopLoss((selectedSecurity.latestPrice * 0.94).toFixed(2));
+    }
+    if (!manualLatestTouchedRef.current) {
+      setManualLatestPrice(priceStr);
     }
   };
 
@@ -641,6 +760,7 @@ export function TradeModal({
   };
 
   return (
+    <>
     <div
       role="dialog"
       aria-modal="true"
@@ -751,23 +871,33 @@ export function TradeModal({
                 </div>
               </div>
             ) : (
-              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold text-slate-600">
-                    Select Existing Security *
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Security *
                   </label>
-                  {onNavigateToSecurities && (
+                  {onCreateSecurity ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsAddSecurityOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Security</span>
+                    </button>
+                  ) : onNavigateToSecurities ? (
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onNavigateToSecurities();
                       }}
-                      className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors cursor-pointer shrink-0"
                     >
-                      + Add New Security in Master →
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Security</span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
                 <select
                   required
@@ -784,13 +914,129 @@ export function TradeModal({
                     </option>
                   ))}
                 </select>
-                {selectedSecurityId && (
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                    <span>
-                      Currency: <strong className="text-slate-800">{currency}</strong> • Sector: <strong className="text-slate-800">{gicsSector}</strong>
-                    </span>
-                    <span>Symbol: <strong className="font-mono text-blue-600">{ticker}</strong></span>
-                  </div>
+                {selectedSecurity && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                      <span>
+                        Currency: <strong className="text-slate-800">{currency}</strong> • Sector:{" "}
+                        <strong className="text-slate-800">{gicsSector}</strong>
+                      </span>
+                      <span>
+                        Symbol: <strong className="font-mono text-blue-600">{ticker}</strong>
+                      </span>
+                    </div>
+
+                    {/* Latest Quote & On-Demand Refresh Strip */}
+                    <div className="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-slate-500">
+                            Latest Quote:
+                          </span>
+                          {selectedSecurity.latestPrice !== null ? (
+                            <>
+                              <span className="text-xs font-bold text-slate-900 tabular-nums">
+                                {formatQuotePrice(
+                                  selectedSecurity.latestPrice,
+                                  selectedSecurity.currency
+                                )}
+                              </span>
+                              {dailyChangePct !== null && (
+                                <span
+                                  className={`text-[11px] font-semibold tabular-nums ${
+                                    dailyChangePct >= 0
+                                      ? "text-emerald-600"
+                                      : "text-rose-600"
+                                  }`}
+                                >
+                                  {dailyChangePct >= 0 ? "+" : ""}
+                                  {dailyChangePct.toFixed(1)}%
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-400">
+                              No quote cached
+                            </span>
+                          )}
+                        </div>
+
+                        {selectedSecurity.quoteProvider === "MANUAL" ? (
+                          <div className="text-[11px] text-slate-400">
+                            Manual quote provider
+                          </div>
+                        ) : (
+                          (() => {
+                            const age = getQuoteAgeInfo(
+                              selectedSecurity.lastQuoteAt
+                            );
+                            return age.isStale ? (
+                              <div
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700"
+                                title={age.tooltip}
+                              >
+                                <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
+                                <span>
+                                  {age.status === "missing"
+                                    ? "No live quote yet"
+                                    : `Updated ${age.label} — Stale`}
+                                </span>
+                              </div>
+                            ) : (
+                              <div
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                                title={age.tooltip}
+                              >
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>Updated {age.label}</span>
+                              </div>
+                            );
+                          })()
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!initialTrade &&
+                          mode === "create" &&
+                          selectedSecurity.latestPrice !== null &&
+                          String(selectedSecurity.latestPrice) !== buyPrice && (
+                            <button
+                              type="button"
+                              onClick={handleUseQuoteAsBuyPrice}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 transition-colors cursor-pointer"
+                              title="Copy latest quote into Buy Price"
+                            >
+                              Use as Buy
+                            </button>
+                          )}
+
+                        {selectedSecurity.quoteProvider === "YAHOO" &&
+                          onSyncSecurityQuote && (
+                            <button
+                              type="button"
+                              disabled={syncingQuote}
+                              onClick={handleRefreshSecurityQuote}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 hover:border-blue-200 shadow-2xs transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Fetch the latest live quote from Yahoo Finance"
+                            >
+                              <RefreshCw
+                                className={`w-3 h-3 ${syncingQuote ? "animate-spin" : ""}`}
+                              />
+                              <span>
+                                {syncingQuote ? "Fetching..." : "Fetch Quote"}
+                              </span>
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    {quoteSyncError && (
+                      <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <span>{quoteSyncError}</span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -871,7 +1117,10 @@ export function TradeModal({
                   disabled={mode === "trim"}
                   placeholder="150.00"
                   value={buyPrice}
-                  onChange={(e) => setBuyPrice(e.target.value)}
+                  onChange={(e) => {
+                    buyPriceTouchedRef.current = true;
+                    setBuyPrice(e.target.value);
+                  }}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 tabular-nums disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:border-blue-600"
                 />
               </div>
@@ -884,7 +1133,10 @@ export function TradeModal({
                   {mode !== "trim" && (
                     <button
                       type="button"
-                      onClick={applyDefault6PctStop}
+                      onClick={() => {
+                        stopLossTouchedRef.current = false;
+                        applyDefault6PctStop();
+                      }}
                       className="text-[11px] font-medium text-blue-600 hover:text-blue-700 flex items-center gap-0.5 cursor-pointer"
                     >
                       <Calculator className="w-3 h-3" /> -6% Stop
@@ -898,7 +1150,10 @@ export function TradeModal({
                   disabled={mode === "trim"}
                   placeholder="141.00"
                   value={initialStopLoss}
-                  onChange={(e) => setInitialStopLoss(e.target.value)}
+                  onChange={(e) => {
+                    stopLossTouchedRef.current = true;
+                    setInitialStopLoss(e.target.value);
+                  }}
                   className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 tabular-nums disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:border-blue-600"
                 />
               </div>
@@ -959,12 +1214,17 @@ export function TradeModal({
                       step="any"
                       placeholder="Uses Security Quote"
                       value={manualLatestPrice}
-                      onChange={(e) => setManualLatestPrice(e.target.value)}
+                      onChange={(e) => {
+                        manualLatestTouchedRef.current = true;
+                        setManualLatestPrice(e.target.value);
+                      }}
                       className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 tabular-nums focus:outline-none focus:border-blue-600"
                     />
-                    {initialTrade && initialTrade.lastQuoteAt && (
+                    {(initialTrade?.lastQuoteAt || selectedSecurity?.lastQuoteAt) && (
                       (() => {
-                        const age = getQuoteAgeInfo(initialTrade.lastQuoteAt);
+                        const age = getQuoteAgeInfo(
+                          initialTrade?.lastQuoteAt ?? selectedSecurity?.lastQuoteAt
+                        );
                         return age.isDaysOld ? (
                           <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" />
@@ -1415,5 +1675,18 @@ export function TradeModal({
           </form>
         </div>
       </div>
-      );
+
+      {onCreateSecurity && (
+        <SecurityModal
+          isOpen={isAddSecurityOpen}
+          onClose={() => setIsAddSecurityOpen(false)}
+          onCreateSecurity={onCreateSecurity}
+          onSaved={(createdSec) => {
+            applySelectedSecurity(createdSec);
+          }}
+          zIndexClass="z-[60]"
+        />
+      )}
+    </>
+  );
 }
