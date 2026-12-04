@@ -1221,10 +1221,22 @@ export function DashboardClient({
           }
           const summaryText =
             parts.length > 0 ? parts.join(", ") : "Import completed";
-          flashNotification(`Broker Import: ${summaryText}.`, {
-            label: "Update All FX Rates →",
-            onClick: () => setIsBulkFxModalOpen(true),
-          });
+          const warnings = payload.quoteSyncWarnings ?? [];
+          if (warnings.length > 0) {
+            const failedTickers = warnings.map((w) => w.ticker).join(", ");
+            flashNotification(
+              `Broker Import: ${summaryText}. Yahoo quote unavailable for ${failedTickers} (marked Error — switch to Manual in Securities).`,
+              {
+                label: "Open Securities →",
+                onClick: () => setActiveSection("SECURITIES"),
+              }
+            );
+          } else {
+            flashNotification(`Broker Import: ${summaryText}.`, {
+              label: "Update All FX Rates →",
+              onClick: () => setIsBulkFxModalOpen(true),
+            });
+          }
         }}
       />
 

@@ -1937,6 +1937,7 @@ export interface IbkrApprovedImportItem {
   description?: string | null;
   isin?: string | null;
   gicsSector?: string | null;
+  quoteProvider?: QuoteProviderType;
   currency: string;
   existingSecurityId?: number | null;
   startDate: string | null;
@@ -2023,7 +2024,7 @@ export function applyIbkrImportTransaction(
         user_id, ticker, name, isin, gics_sector, currency,
         quote_provider, latest_price, previous_close,
         last_quote_at, quote_status, quote_error, tradingview_url, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'YAHOO', ?, NULL, ?, 'PENDING', NULL, NULL, NULL, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, NULL, ?, ?)
     `);
 
     const resolveOrCreateSecurity = (
@@ -2091,6 +2092,9 @@ export function applyIbkrImportTransaction(
         unifiedTicker;
       const sector = item.gicsSector?.trim() || "Uncategorized";
       const seedPrice = item.sellPrice ?? item.buyPrice ?? null;
+      const quoteProvider: QuoteProviderType =
+        item.quoteProvider === "MANUAL" ? "MANUAL" : "YAHOO";
+      const quoteStatus = quoteProvider === "MANUAL" ? "MANUAL" : "PENDING";
 
       const res = insertSec.run(
         userId,
@@ -2099,13 +2103,15 @@ export function applyIbkrImportTransaction(
         cleanedIsin,
         sector,
         ccy,
+        quoteProvider,
         seedPrice,
         seedPrice !== null ? now : null,
+        quoteStatus,
         now,
         now
       );
       const newSecId = Number(res.lastInsertRowid);
-      if (!createdSecIdSet.has(newSecId)) {
+      if (quoteProvider === "YAHOO" && !createdSecIdSet.has(newSecId)) {
         createdSecIdSet.add(newSecId);
         newlyCreatedSecurityIds.push(newSecId);
       }

@@ -62,6 +62,7 @@ export interface IbkrApplyResponse {
   trimmedCount: number;
   createdSecuritiesCount: number;
   syncedSecuritiesCount: number;
+  quoteSyncWarnings?: Array<{ ticker: string; error: string }>;
   cashDeltaEur: number;
   user: PublicUser;
   trades: ComputedTrade[];
@@ -79,6 +80,7 @@ interface RowDraft {
   buyPriceInput: string;
   matchMode: "MATCH_OPEN" | "STANDALONE";
   matchedOpenTradeId: number | null;
+  quoteProvider: "YAHOO" | "MANUAL";
 }
 
 type FilterTab =
@@ -215,6 +217,7 @@ export function IbkrImportModal({
             : "",
         matchMode: hasMatch ? "MATCH_OPEN" : "STANDALONE",
         matchedOpenTradeId: c.matchedOpenTradeId,
+        quoteProvider: "YAHOO",
       };
     }
     setDrafts(initial);
@@ -495,6 +498,37 @@ export function IbkrImportModal({
     });
   };
 
+  const toggleQuoteProviderForCandidate = (c: IbkrImportCandidate) => {
+    if (!preview) return;
+    setDrafts((prev) => {
+      const curr = prev[c.candidateId];
+      if (!curr) return prev;
+      const nextProvider: "YAHOO" | "MANUAL" =
+        curr.quoteProvider === "YAHOO" ? "MANUAL" : "YAHOO";
+      const next = { ...prev };
+      const targetIsin = c.isin?.trim().toUpperCase() || null;
+      const targetTicker = curr.tickerOverride.trim().toUpperCase();
+
+      for (const sibling of preview.candidates) {
+        if (sibling.existingSecurityId !== null) continue;
+        const sibDraft = next[sibling.candidateId];
+        if (!sibDraft) continue;
+        const sibIsin = sibling.isin?.trim().toUpperCase() || null;
+        const sibTicker = sibDraft.tickerOverride.trim().toUpperCase();
+        const sameSecurity =
+          (targetIsin && sibIsin && targetIsin === sibIsin) ||
+          sibTicker === targetTicker;
+        if (sameSecurity) {
+          next[sibling.candidateId] = {
+            ...sibDraft,
+            quoteProvider: nextProvider,
+          };
+        }
+      }
+      return next;
+    });
+  };
+
   const handleSelectVisibleNew = () => {
     setDrafts((prev) => {
       const next = { ...prev };
@@ -588,6 +622,8 @@ export function IbkrImportModal({
           description: c.description,
           isin: c.isin,
           gicsSector: c.existingGicsSector || "Uncategorized",
+          quoteProvider:
+            c.existingSecurityId === null ? d.quoteProvider : undefined,
           currency: c.currency,
           existingSecurityId: c.existingSecurityId,
           startDate,
@@ -1232,9 +1268,31 @@ export function IbkrImportModal({
                                     {c.currency}
                                   </span>
                                   {c.existingSecurityId === null && (
-                                    <span className="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10px] font-semibold">
-                                      New
-                                    </span>
+                                    <>
+                                      <span className="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10px] font-semibold">
+                                        New
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleQuoteProviderForCandidate(c)
+                                        }
+                                        title={
+                                          draft.quoteProvider === "MANUAL"
+                                            ? "Manual pricing enabled — click to switch back to Yahoo Finance"
+                                            : "Click to switch to Manual pricing (skip Yahoo Finance sync)"
+                                        }
+                                        className={`px-1.5 py-0.2 rounded text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                          draft.quoteProvider === "MANUAL"
+                                            ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                                            : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {draft.quoteProvider === "MANUAL"
+                                          ? "Manual"
+                                          : "Yahoo"}
+                                      </button>
+                                    </>
                                   )}
                                   {c.tickerNeedsReview &&
                                     draft.tickerOverride === c.resolvedTicker && (
@@ -1505,6 +1563,29 @@ export function IbkrImportModal({
                                         ? "Already Imported"
                                         : "Possible Dup"}
                                     </span>
+                                  )}
+                                  {c.existingSecurityId === null && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        toggleQuoteProviderForCandidate(c);
+                                      }}
+                                      title={
+                                        draft.quoteProvider === "MANUAL"
+                                          ? "Manual pricing enabled — click to switch back to Yahoo Finance"
+                                          : "Click to switch to Manual pricing (skip Yahoo Finance sync)"
+                                      }
+                                      className={`text-[10px] font-semibold px-1.5 py-0.2 rounded border transition-colors cursor-pointer ${
+                                        draft.quoteProvider === "MANUAL"
+                                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                                          : "bg-slate-50 text-slate-600 border-slate-200"
+                                      }`}
+                                    >
+                                      {draft.quoteProvider === "MANUAL"
+                                        ? "Manual"
+                                        : "Yahoo"}
+                                    </button>
                                   )}
                                 </div>
                                 <div className="text-[11px] text-slate-500">

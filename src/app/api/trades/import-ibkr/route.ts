@@ -335,6 +335,7 @@ export async function POST(request: Request) {
       });
 
       let syncedSecuritiesCount = 0;
+      const quoteSyncWarnings: Array<{ ticker: string; error: string }> = [];
       if (
         body.syncNewSecurityQuotes !== false &&
         txResult.newlyCreatedSecurityIds.length > 0
@@ -365,8 +366,20 @@ export async function POST(request: Request) {
               auth.user.id
             );
             syncedSecuritiesCount++;
-          } catch {
-            // Non-blocking best-effort enrichment
+          } catch (err) {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : "Yahoo Finance quote lookup failed";
+            updateSecurityById(
+              sec.id,
+              {
+                quoteStatus: "ERROR",
+                quoteError: msg,
+              },
+              auth.user.id
+            );
+            quoteSyncWarnings.push({ ticker: sec.ticker, error: msg });
           }
         }
       }
@@ -380,6 +393,7 @@ export async function POST(request: Request) {
         trimmedCount: txResult.trimmedCount,
         createdSecuritiesCount: txResult.newlyCreatedSecurityIds.length,
         syncedSecuritiesCount,
+        quoteSyncWarnings,
         cashDeltaEur: txResult.cashDeltaEur,
         user: updatedUser,
         ...buildFullPayload(auth.user.id),
