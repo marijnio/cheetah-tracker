@@ -122,6 +122,18 @@ function fmtSignedEur(val: number): string {
   })}`;
 }
 
+function computeMinus6PercentStop(buyPrice: number): string {
+  if (!Number.isFinite(buyPrice) || buyPrice <= 0) return "";
+  const raw = buyPrice * 0.94;
+  const formatted =
+    buyPrice >= 10 ? raw.toFixed(2) : Number(raw.toFixed(4)).toString();
+  const num = Number(formatted);
+  if (Number.isFinite(num) && num > 0 && num < buyPrice) {
+    return formatted;
+  }
+  return Number(raw.toFixed(6)).toString();
+}
+
 function buildCommissionNote(
   entryComm: number,
   exitComm: number,
@@ -407,6 +419,7 @@ export function IbkrImportModal({
     let matchCount = 0;
     let standaloneCount = 0;
     let invalidCount = 0;
+    let missingStopLossCount = 0;
     let estimatedCashDelta = 0;
 
     for (const c of preview?.candidates ?? []) {
@@ -423,6 +436,22 @@ export function IbkrImportModal({
       if (validateRow(c, d) !== null) invalidCount++;
 
       const buyP = getEffectiveBuyPrice(c, d, action);
+      if (
+        action !== "CLOSE_EXISTING" &&
+        action !== "TRIM_EXISTING" &&
+        buyP !== null &&
+        buyP > 0
+      ) {
+        const slNum = Number(d.stopLossInput);
+        if (
+          !d.stopLossInput.trim() ||
+          !Number.isFinite(slNum) ||
+          slNum <= 0 ||
+          slNum >= buyP
+        ) {
+          missingStopLossCount++;
+        }
+      }
       const sellP = getEffectiveSellPrice(c, action);
       if (action === "NEW_OPEN" && buyP) {
         estimatedCashDelta -= c.shares * buyP * c.entryFxRateToEur;
@@ -449,6 +478,7 @@ export function IbkrImportModal({
       matchCount,
       standaloneCount,
       invalidCount,
+      missingStopLossCount,
       estimatedCashDelta,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -485,6 +515,34 @@ export function IbkrImportModal({
       const next: Record<string, RowDraft> = {};
       for (const [id, d] of Object.entries(prev)) {
         next[id] = { ...d, selected: false };
+      }
+      return next;
+    });
+  };
+
+  const handleFillMinus6PercentOnSelected = () => {
+    if (!preview) return;
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const c of preview.candidates) {
+        const d = next[c.candidateId];
+        if (!d?.selected) continue;
+        const action = getEffectiveAction(c, d);
+        if (action === "CLOSE_EXISTING" || action === "TRIM_EXISTING") continue;
+        const buyPrice = getEffectiveBuyPrice(c, d, action);
+        if (buyPrice === null || buyPrice <= 0) continue;
+        const slNum = Number(d.stopLossInput);
+        const alreadyValid =
+          d.stopLossInput.trim() !== "" &&
+          Number.isFinite(slNum) &&
+          slNum > 0 &&
+          slNum < buyPrice;
+        if (!alreadyValid) {
+          next[c.candidateId] = {
+            ...d,
+            stopLossInput: computeMinus6PercentStop(buyPrice),
+          };
+        }
       }
       return next;
     });
@@ -859,6 +917,17 @@ export function IbkrImportModal({
                     className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Select Visible New
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleFillMinus6PercentOnSelected}
+                    disabled={selectionSummary.missingStopLossCount === 0}
+                    title="Fill -6% Initial Stop Loss on selected trades that do not yet have a valid stop loss"
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {selectionSummary.missingStopLossCount > 0
+                      ? `Fill -6% SL (${selectionSummary.missingStopLossCount})`
+                      : "Fill -6% SL"}
                   </button>
                   <button
                     type="button"
@@ -1333,6 +1402,22 @@ export function IbkrImportModal({
                                             : "border-slate-200 bg-white focus:border-blue-500 focus:ring-blue-500/20"
                                         }`}
                                       />
+                                      <button
+                                        type="button"
+                                        disabled={buyPrice === null || buyPrice <= 0}
+                                        onClick={() => {
+                                          if (buyPrice !== null && buyPrice > 0) {
+                                            updateDraft(c.candidateId, {
+                                              stopLossInput:
+                                                computeMinus6PercentStop(buyPrice),
+                                            });
+                                          }
+                                        }}
+                                        title="Set Initial Stop Loss to -6% below Buy Price"
+                                        className="px-1.5 py-1 text-[11px] font-semibold rounded-md bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 border border-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                                      >
+                                        -6%
+                                      </button>
                                       {riskPct !== null && (
                                         <span className="text-[11px] font-semibold text-slate-600 tabular-nums">
                                           -{riskPct.toFixed(1)}%
@@ -1479,6 +1564,22 @@ export function IbkrImportModal({
                                     : "border-slate-200"
                                 }`}
                               />
+                              <button
+                                type="button"
+                                disabled={buyPrice === null || buyPrice <= 0}
+                                onClick={() => {
+                                  if (buyPrice !== null && buyPrice > 0) {
+                                    updateDraft(c.candidateId, {
+                                      stopLossInput:
+                                        computeMinus6PercentStop(buyPrice),
+                                    });
+                                  }
+                                }}
+                                title="Set Initial Stop Loss to -6% below Buy Price"
+                                className="px-2 py-1 text-[11px] font-semibold rounded-md bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 border border-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                              >
+                                -6%
+                              </button>
                               {draft.selected && rowError && (
                                 <span className="text-[11px] text-rose-600 font-medium">
                                   {rowError}
@@ -1523,13 +1624,22 @@ export function IbkrImportModal({
                   )}
                 </div>
                 {selectionSummary.invalidCount > 0 && (
-                  <div className="text-rose-600 font-medium flex items-center gap-1">
+                  <div className="text-rose-600 font-medium flex flex-wrap items-center gap-1.5">
                     <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {selectionSummary.invalidCount} selected trade
                       {selectionSummary.invalidCount === 1 ? "" : "s"} require a
                       valid Initial Stop Loss or required field
                     </span>
+                    {selectionSummary.missingStopLossCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleFillMinus6PercentOnSelected}
+                        className="px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold text-[11px] transition-colors cursor-pointer"
+                      >
+                        Set {selectionSummary.missingStopLossCount} missing to -6%
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
