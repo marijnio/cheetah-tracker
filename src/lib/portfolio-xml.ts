@@ -173,6 +173,7 @@ export function serializePortfolioToXml(
       ` entryFxRateToEur="${escapeXml(t.entryFxRateToEur)}"` +
       ` fxRateToEur="${escapeXml(t.fxRateToEur)}"` +
       ` positionGroupId="${escapeXml(t.positionGroupId ?? "")}"` +
+      ` ibkrRef="${escapeXml(t.ibkrRef ?? "")}"` +
       ` createdAt="${escapeXml(t.createdAt)}"` +
       ` updatedAt="${escapeXml(t.updatedAt)}"`;
 
@@ -389,6 +390,7 @@ export function parsePortfolioXml(
         entryFxRateToEur: entryFxRate,
         fxRateToEur: fxRate,
         positionGroupId: getAttrOrChild(el, "positionGroupId") || null,
+        ibkrRef: getAttrOrChild(el, "ibkrRef") || null,
         notes: notesVal ? notesVal : null,
         createdAt: getAttrOrChild(el, "createdAt") || now,
         updatedAt: getAttrOrChild(el, "updatedAt") || now,

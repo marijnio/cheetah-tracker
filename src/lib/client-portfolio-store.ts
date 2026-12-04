@@ -375,6 +375,7 @@ export function stripComputedTradeFields(
     entryFxRateToEur: t.entryFxRateToEur,
     fxRateToEur: t.fxRateToEur,
     positionGroupId: t.positionGroupId ?? null,
+    ibkrRef: t.ibkrRef ?? null,
     notes: t.notes,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,

@@ -31,6 +31,7 @@ import { SettingsView } from "./settings-view";
 import { AccountEquityModal } from "./account-equity-modal";
 import { AboutModal } from "./about-modal";
 import { BulkFxSyncModal } from "./bulk-fx-sync-modal";
+import { IbkrImportModal } from "./ibkr-import-modal";
 import { APP_VERSION, APP_BUILD_LABEL } from "@/lib/version";
 import {
   type ComputedTrade,
@@ -107,6 +108,7 @@ export function DashboardClient({
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isBulkFxModalOpen, setIsBulkFxModalOpen] = useState(false);
+  const [isIbkrImportModalOpen, setIsIbkrImportModalOpen] = useState(false);
   const [notification, setNotification] = useState<{
     text: string;
     actionLabel?: string;
@@ -1105,6 +1107,7 @@ export function DashboardClient({
                 securityCount={securities.length}
                 onExportXml={handleExportXml}
                 onImportXmlFile={handleImportXmlFile}
+                onOpenIbkrImport={() => setIsIbkrImportModalOpen(true)}
                 onLoadSampleCsv={handleLoadSampleCsv}
                 onClearPortfolio={handleClearPortfolio}
                 onSignOut={handleSignOut}
@@ -1121,6 +1124,7 @@ export function DashboardClient({
                 }}
                 onSyncAllOpenQuotes={() => handleBatchSync("OPEN_ONLY")}
                 onOpenBulkFxSync={() => setIsBulkFxModalOpen(true)}
+                onOpenIbkrImport={() => setIsIbkrImportModalOpen(true)}
                 isSyncingAll={isSyncingAll}
                 searchQuery={searchQuery}
                 onSearchQueryChange={setSearchQuery}
@@ -1180,6 +1184,30 @@ export function DashboardClient({
           flashNotification(
             `Updated FX rates across ${tradesCount} trade${tradesCount === 1 ? "" : "s"} and ${pairsCount} currency pair${pairsCount === 1 ? "" : "s"}.`
           );
+        }}
+      />
+
+      <IbkrImportModal
+        isOpen={isIbkrImportModalOpen}
+        onClose={() => setIsIbkrImportModalOpen(false)}
+        onApplied={(payload) => {
+          applyServerPayload(payload);
+          const parts: string[] = [];
+          if (payload.importedCount > 0) {
+            parts.push(`${payload.importedCount} imported`);
+          }
+          if (payload.closedCount > 0) {
+            parts.push(`${payload.closedCount} existing closed`);
+          }
+          if (payload.trimmedCount > 0) {
+            parts.push(`${payload.trimmedCount} existing trimmed`);
+          }
+          const summaryText =
+            parts.length > 0 ? parts.join(", ") : "Import completed";
+          flashNotification(`IBKR Import: ${summaryText}.`, {
+            label: "Update All FX Rates →",
+            onClick: () => setIsBulkFxModalOpen(true),
+          });
         }}
       />
 

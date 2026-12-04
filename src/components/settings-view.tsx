@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   AlertCircle,
   FileSpreadsheet,
+  FileCode2,
 } from "lucide-react";
 import type { PublicUser } from "@/lib/db/schema";
 
@@ -24,6 +25,7 @@ interface SettingsViewProps {
   securityCount: number;
   onExportXml: () => void;
   onImportXmlFile: (file: File) => Promise<void>;
+  onOpenIbkrImport?: () => void;
   onLoadSampleCsv: () => Promise<void>;
   onClearPortfolio: (confirmUsername: string) => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -35,6 +37,7 @@ export function SettingsView({
   securityCount,
   onExportXml,
   onImportXmlFile,
+  onOpenIbkrImport,
   onLoadSampleCsv,
   onClearPortfolio,
   onSignOut,
@@ -389,6 +392,29 @@ export function SettingsView({
         </div>
 
         <div className="divide-y divide-slate-100">
+          {onOpenIbkrImport && (
+            <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900">
+                  Import Trades from IBKR (Flex Query XML)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Preview executions, set Initial Stop Losses, and selectively
+                  import new trades or close/trim existing positions without
+                  replacing your portfolio.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenIbkrImport}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5" />
+                <span>Import IBKR XML...</span>
+              </button>
+            </div>
+          )}
+
           <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-xs font-bold text-slate-900">

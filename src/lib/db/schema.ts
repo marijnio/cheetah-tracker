@@ -117,6 +117,7 @@ export interface TradeRecord {
   entryFxRateToEur: number; // Locked at Start Date
   fxRateToEur: number; // Locked at End Date for closed trades; live/cached for open trades
   positionGroupId?: string | null; // Links split/trimmed lots belonging to the same original position
+  ibkrRef?: string | null; // Deterministic IBKR Flex Query fingerprint for duplicate detection
 
   notes: string | null;
 
@@ -149,6 +150,7 @@ export interface NewTradeInput {
   entryFxRateToEur?: number;
   fxRateToEur?: number;
   positionGroupId?: string | null;
+  ibkrRef?: string | null;
   notes?: string | null;
   deductFromCash?: boolean;
   addToCash?: boolean;
@@ -227,6 +229,7 @@ export const SCHEMA_DDL = `
     entry_fx_rate_to_eur REAL NOT NULL DEFAULT 1.0,
     fx_rate_to_eur REAL NOT NULL DEFAULT 1.0,
     position_group_id TEXT,
+    ibkr_ref TEXT,
     notes TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -235,6 +238,7 @@ export const SCHEMA_DDL = `
   CREATE INDEX IF NOT EXISTS idx_trades_start_date ON trades(start_date);
   CREATE INDEX IF NOT EXISTS idx_trades_end_date ON trades(end_date);
   CREATE INDEX IF NOT EXISTS idx_trades_ticker ON trades(ticker);
+  CREATE INDEX IF NOT EXISTS idx_trades_ibkr_ref ON trades(ibkr_ref);
 
   CREATE TABLE IF NOT EXISTS quote_cache (
     ticker TEXT PRIMARY KEY,

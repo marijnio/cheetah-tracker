@@ -1,4 +1,4 @@
-export type SupportedCurrency = "USD" | "EUR" | "CAD" | "SEK" | "DKK" | "GBP";
+export type SupportedCurrency = "USD" | "EUR" | "CAD" | "SEK" | "DKK" | "GBP" | "CHF";
 
 const GOOGLE_TO_YAHOO_PREFIX: Record<string, { suffix: string; defaultCurrency: SupportedCurrency; exchangeLabel: string }> = {
   AMS: { suffix: ".AS", defaultCurrency: "EUR", exchangeLabel: "Euronext Amsterdam" },
@@ -101,6 +101,72 @@ export function mapToYahooTicker(rawInput: string, explicitCurrency?: string): P
     yahooTicker: cleaned,
     inferredCurrency: (explicitCurrency?.toUpperCase() as SupportedCurrency) || "USD",
   };
+}
+
+const IBKR_EXCHANGE_TO_YAHOO: Record<
+  string,
+  { suffix: string; defaultCurrency: SupportedCurrency; exchangePrefix: string }
+> = {
+  AEB: { suffix: ".AS", defaultCurrency: "EUR", exchangePrefix: "AMS" },
+  IBIS: { suffix: ".DE", defaultCurrency: "EUR", exchangePrefix: "ETR" },
+  IBIS2: { suffix: ".DE", defaultCurrency: "EUR", exchangePrefix: "ETR" },
+  XETRA: { suffix: ".DE", defaultCurrency: "EUR", exchangePrefix: "ETR" },
+  FWB: { suffix: ".F", defaultCurrency: "EUR", exchangePrefix: "FRA" },
+  FWB2: { suffix: ".F", defaultCurrency: "EUR", exchangePrefix: "FRA" },
+  SBF: { suffix: ".PA", defaultCurrency: "EUR", exchangePrefix: "EPA" },
+  "ENEXT.BE": { suffix: ".BR", defaultCurrency: "EUR", exchangePrefix: "EBR" },
+  BVME: { suffix: ".MI", defaultCurrency: "EUR", exchangePrefix: "BIT" },
+  "BVME.ETF": { suffix: ".MI", defaultCurrency: "EUR", exchangePrefix: "BIT" },
+  BM: { suffix: ".MC", defaultCurrency: "EUR", exchangePrefix: "BME" },
+  HEX: { suffix: ".HE", defaultCurrency: "EUR", exchangePrefix: "HEL" },
+  SFB: { suffix: ".ST", defaultCurrency: "SEK", exchangePrefix: "STO" },
+  CPH: { suffix: ".CO", defaultCurrency: "DKK", exchangePrefix: "CPH" },
+  LSE: { suffix: ".L", defaultCurrency: "GBP", exchangePrefix: "LON" },
+  LSEETF: { suffix: ".L", defaultCurrency: "GBP", exchangePrefix: "LON" },
+  TSE: { suffix: ".TO", defaultCurrency: "CAD", exchangePrefix: "TSE" },
+  VENTURE: { suffix: ".V", defaultCurrency: "CAD", exchangePrefix: "CVE" },
+  EBS: { suffix: ".SW", defaultCurrency: "CHF", exchangePrefix: "SWX" },
+  SWX: { suffix: ".SW", defaultCurrency: "CHF", exchangePrefix: "SWX" },
+  NYSE: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NYSE" },
+  NASDAQ: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NASDAQ" },
+  AMEX: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NYSE" },
+  ARCA: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NYSE" },
+  BATS: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NASDAQ" },
+  IEX: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NASDAQ" },
+  ISLAND: { suffix: "", defaultCurrency: "USD", exchangePrefix: "NASDAQ" },
+  PINK: { suffix: "", defaultCurrency: "USD", exchangePrefix: "OTC" },
+  OTCBB: { suffix: "", defaultCurrency: "USD", exchangePrefix: "OTC" },
+};
+
+/**
+ * Maps an IBKR Flex Query symbol and listingExchange into a Yahoo Finance compatible ticker.
+ * Normalizes share-class spaces (e.g. "INVE B" -> "INVE-B.ST" on SFB, "ASML" + "AEB" -> "ASML.AS").
+ */
+export function mapIbkrToYahooTicker(
+  rawSymbol: string,
+  listingExchange?: string | null,
+  explicitCurrency?: string | null
+): ParsedTickerInfo {
+  const normalizedSymbol = rawSymbol.trim().toUpperCase().replace(/\s+/g, "-");
+  const exch = listingExchange?.trim().toUpperCase() || "";
+  const ccy = explicitCurrency?.trim().toUpperCase() || undefined;
+
+  const mapping = exch ? IBKR_EXCHANGE_TO_YAHOO[exch] : undefined;
+  if (mapping) {
+    const yahooTicker =
+      mapping.suffix && !normalizedSymbol.endsWith(mapping.suffix)
+        ? `${normalizedSymbol}${mapping.suffix}`
+        : normalizedSymbol;
+    return {
+      rawTicker: normalizedSymbol,
+      symbol: normalizedSymbol,
+      exchangePrefix: mapping.exchangePrefix,
+      yahooTicker,
+      inferredCurrency: (ccy as SupportedCurrency) || mapping.defaultCurrency,
+    };
+  }
+
+  return mapToYahooTicker(normalizedSymbol, ccy);
 }
 
 const YAHOO_SUFFIX_TO_TV_EXCHANGE: Record<string, string> = {

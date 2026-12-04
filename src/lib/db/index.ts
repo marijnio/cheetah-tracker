@@ -104,7 +104,7 @@ const globalForDb = globalThis as unknown as {
   initializedVersion: number | undefined;
 };
 
-const CURRENT_DB_INIT_VERSION = 6;
+const CURRENT_DB_INIT_VERSION = 7;
 
 function getDatabasePath(): string {
   if (process.env.DATABASE_URL) {
@@ -175,6 +175,13 @@ function ensureSchemaAndSeed(db: DatabaseSync): void {
     );
   }
   db.exec("CREATE INDEX IF NOT EXISTS idx_trades_user_id ON trades(user_id);");
+
+  // Version 7 Migration: IBKR duplicate detection fingerprint (ibkr_ref)
+  const hasIbkrRef = tradeCols.some((c) => c.name === "ibkr_ref");
+  if (!hasIbkrRef) {
+    db.exec("ALTER TABLE trades ADD COLUMN ibkr_ref TEXT;");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_trades_ibkr_ref ON trades(ibkr_ref);");
 
   const secCols = db
     .prepare("PRAGMA table_info(securities)")
@@ -1153,6 +1160,7 @@ interface RawTradeRow {
   entry_fx_rate_to_eur: number | null;
   fx_rate_to_eur: number;
   position_group_id?: string | null;
+  ibkr_ref?: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -1184,6 +1192,7 @@ function mapRowToTrade(row: RawTradeRow): TradeRecord {
     entryFxRateToEur: entryFx,
     fxRateToEur: exitFx,
     positionGroupId: row.position_group_id ?? null,
+    ibkrRef: row.ibkr_ref ?? null,
     notes: row.notes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1294,8 +1303,8 @@ export function createTrade(input: NewTradeInput, userId: number): TradeRecord {
       user_id, security_id, ticker, gics_sector, start_date, end_date,
       shares, buy_price, sell_price, currency, initial_stop_loss,
       stop_moved, trimmed_at_2r, manual_latest_price, entry_fx_rate_to_eur, fx_rate_to_eur,
-      position_group_id, notes, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      position_group_id, ibkr_ref, notes, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const result = stmt.run(
@@ -1316,6 +1325,7 @@ export function createTrade(input: NewTradeInput, userId: number): TradeRecord {
     entryFxRate,
     fxRate,
     input.positionGroupId ?? null,
+    input.ibkrRef ?? null,
     input.notes ?? null,
     now,
     now
@@ -1416,6 +1426,7 @@ export function updateTrade(
       entry_fx_rate_to_eur = ?,
       fx_rate_to_eur = ?,
       position_group_id = ?,
+      ibkr_ref = ?,
       notes = ?,
       updated_at = ?
     WHERE id = ? AND user_id = ?`
@@ -1446,6 +1457,9 @@ export function updateTrade(
     updates.positionGroupId !== undefined
       ? updates.positionGroupId ?? null
       : existing.positionGroupId ?? null,
+    updates.ibkrRef !== undefined
+      ? updates.ibkrRef ?? null
+      : existing.ibkrRef ?? null,
     updates.notes !== undefined ? updates.notes : existing.notes,
     now,
     id,
@@ -1483,8 +1497,8 @@ export function bulkInsertTrades(
         user_id, security_id, ticker, gics_sector, start_date, end_date,
         shares, buy_price, sell_price, currency, initial_stop_loss,
         stop_moved, trimmed_at_2r, manual_latest_price, entry_fx_rate_to_eur, fx_rate_to_eur,
-        position_group_id, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        position_group_id, ibkr_ref, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const item of items) {
@@ -1518,6 +1532,7 @@ export function bulkInsertTrades(
         entryFxRate,
         fxRate,
         item.positionGroupId ?? null,
+        item.ibkrRef ?? null,
         item.notes ?? null,
         now,
         now
@@ -1645,8 +1660,8 @@ export function replacePortfolioForUser(
         user_id, security_id, ticker, gics_sector, start_date, end_date,
         shares, buy_price, sell_price, currency, initial_stop_loss,
         stop_moved, trimmed_at_2r, manual_latest_price, entry_fx_rate_to_eur, fx_rate_to_eur,
-        position_group_id, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        position_group_id, ibkr_ref, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const t of payload.trades) {
@@ -1671,6 +1686,7 @@ export function replacePortfolioForUser(
         currency === "EUR" ? 1.0 : t.entryFxRateToEur ?? t.fxRateToEur ?? 1.0,
         currency === "EUR" ? 1.0 : t.fxRateToEur ?? 1.0,
         t.positionGroupId ?? null,
+        t.ibkrRef ?? null,
         t.notes ?? null,
         t.createdAt || now,
         now
@@ -1897,6 +1913,450 @@ export function bulkUpdateTradeFxRates(
 
     db.exec("COMMIT;");
     return updatedCount;
+  } catch (err) {
+    db.exec("ROLLBACK;");
+    throw err;
+  }
+}
+
+// ============================================================================
+// IBKR FLEX QUERY SELECTIVE IMPORT TRANSACTION
+// ============================================================================
+
+export type IbkrApprovedAction =
+  | "NEW_OPEN"
+  | "CLOSED_ROUND_TRIP"
+  | "STANDALONE_EXIT"
+  | "CLOSE_EXISTING"
+  | "TRIM_EXISTING";
+
+export interface IbkrApprovedImportItem {
+  action: IbkrApprovedAction;
+  ibkrRef: string;
+  ticker: string;
+  description?: string | null;
+  isin?: string | null;
+  gicsSector?: string | null;
+  currency: string;
+  existingSecurityId?: number | null;
+  startDate: string | null;
+  endDate: string | null;
+  shares: number;
+  buyPrice: number | null;
+  sellPrice: number | null;
+  initialStopLoss: number | null;
+  entryFxRateToEur: number;
+  exitFxRateToEur: number;
+  positionGroupKey?: string | null;
+  matchedOpenTradeId?: number | null;
+  notes?: string | null;
+}
+
+export interface ApplyIbkrImportPayload {
+  adjustCashBalance: boolean;
+  items: IbkrApprovedImportItem[];
+}
+
+export interface ApplyIbkrImportResult {
+  importedCount: number;
+  closedCount: number;
+  trimmedCount: number;
+  newlyCreatedSecurityIds: number[];
+  cashDeltaEur: number;
+}
+
+export function applyIbkrImportTransaction(
+  userId: number,
+  payload: ApplyIbkrImportPayload
+): ApplyIbkrImportResult {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  let importedCount = 0;
+  let closedCount = 0;
+  let trimmedCount = 0;
+  let cashDeltaEur = 0;
+  const newlyCreatedSecurityIds: number[] = [];
+  const createdSecIdSet = new Set<number>();
+
+  // Only assign a position_group_id if 2+ approved items share the same XML positionGroupKey
+  const groupKeyCounts = new Map<string, number>();
+  for (const item of payload.items) {
+    if (
+      item.positionGroupKey &&
+      (item.action === "NEW_OPEN" || item.action === "CLOSED_ROUND_TRIP")
+    ) {
+      groupKeyCounts.set(
+        item.positionGroupKey,
+        (groupKeyCounts.get(item.positionGroupKey) ?? 0) + 1
+      );
+    }
+  }
+  const groupKeyToPersistedId = new Map<string, string>();
+  let groupSeq = 0;
+  for (const [k, cnt] of groupKeyCounts.entries()) {
+    if (cnt >= 2) {
+      groupSeq++;
+      groupKeyToPersistedId.set(
+        k,
+        `ibkr-${Date.now().toString(36)}-${groupSeq}`
+      );
+    }
+  }
+
+  db.exec("BEGIN TRANSACTION;");
+  try {
+    const findSecById = db.prepare(
+      "SELECT id, ticker, isin, gics_sector, currency FROM securities WHERE id = ? AND user_id = ?"
+    );
+    const findSecByIsin = db.prepare(
+      "SELECT id, ticker, isin, gics_sector, currency FROM securities WHERE UPPER(isin) = ? AND user_id = ?"
+    );
+    const findSecByTicker = db.prepare(
+      "SELECT id, ticker, isin, gics_sector, currency FROM securities WHERE UPPER(ticker) = ? AND user_id = ?"
+    );
+    const backfillSecIsin = db.prepare(
+      "UPDATE securities SET isin = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+    );
+    const insertSec = db.prepare(`
+      INSERT INTO securities (
+        user_id, ticker, name, isin, gics_sector, currency,
+        quote_provider, latest_price, previous_close,
+        last_quote_at, quote_status, quote_error, tradingview_url, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'YAHOO', ?, NULL, ?, 'PENDING', NULL, NULL, NULL, ?, ?)
+    `);
+
+    const resolveOrCreateSecurity = (
+      item: IbkrApprovedImportItem
+    ): { id: number; ticker: string; gicsSector: string; currency: string } => {
+      const cleanedTicker = mapToYahooTicker(item.ticker, item.currency);
+      const unifiedTicker = (
+        cleanedTicker.yahooTicker ||
+        cleanedTicker.rawTicker ||
+        item.ticker
+      )
+        .trim()
+        .toUpperCase();
+      const ccy = (item.currency || cleanedTicker.inferredCurrency || "USD")
+        .trim()
+        .toUpperCase();
+      const cleanedIsin = item.isin?.trim().toUpperCase() || null;
+
+      type SecHit = {
+        id: number;
+        ticker: string;
+        isin: string | null;
+        gics_sector: string;
+        currency: string;
+      };
+
+      let existing: SecHit | undefined;
+      if (item.existingSecurityId) {
+        existing = findSecById.get(
+          item.existingSecurityId,
+          userId
+        ) as unknown as SecHit | undefined;
+      }
+      if (!existing && cleanedIsin) {
+        existing = findSecByIsin.get(
+          cleanedIsin,
+          userId
+        ) as unknown as SecHit | undefined;
+      }
+      if (!existing) {
+        existing = findSecByTicker.get(
+          unifiedTicker,
+          userId
+        ) as unknown as SecHit | undefined;
+      }
+
+      if (existing) {
+        if (!existing.isin && cleanedIsin) {
+          backfillSecIsin.run(cleanedIsin, now, existing.id, userId);
+        }
+        if (existing.currency !== "EUR") {
+          ensureForexPairExists(existing.currency, userId, db);
+        }
+        return {
+          id: existing.id,
+          ticker: existing.ticker,
+          gicsSector: existing.gics_sector || "Uncategorized",
+          currency: existing.currency || ccy,
+        };
+      }
+
+      const secName =
+        item.description?.trim() ||
+        KNOWN_COMPANY_NAMES[unifiedTicker] ||
+        unifiedTicker;
+      const sector = item.gicsSector?.trim() || "Uncategorized";
+      const seedPrice = item.sellPrice ?? item.buyPrice ?? null;
+
+      const res = insertSec.run(
+        userId,
+        unifiedTicker,
+        secName,
+        cleanedIsin,
+        sector,
+        ccy,
+        seedPrice,
+        seedPrice !== null ? now : null,
+        now,
+        now
+      );
+      const newSecId = Number(res.lastInsertRowid);
+      if (!createdSecIdSet.has(newSecId)) {
+        createdSecIdSet.add(newSecId);
+        newlyCreatedSecurityIds.push(newSecId);
+      }
+      if (ccy !== "EUR") {
+        ensureForexPairExists(ccy, userId, db);
+      }
+
+      return {
+        id: newSecId,
+        ticker: unifiedTicker,
+        gicsSector: sector,
+        currency: ccy,
+      };
+    };
+
+    const insertTradeStmt = db.prepare(`
+      INSERT INTO trades (
+        user_id, security_id, ticker, gics_sector, start_date, end_date,
+        shares, buy_price, sell_price, currency, initial_stop_loss,
+        stop_moved, trimmed_at_2r, manual_latest_price, entry_fx_rate_to_eur, fx_rate_to_eur,
+        position_group_id, ibkr_ref, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const newTradeItems = payload.items.filter(
+      (i) =>
+        i.action === "NEW_OPEN" ||
+        i.action === "CLOSED_ROUND_TRIP" ||
+        i.action === "STANDALONE_EXIT"
+    );
+
+    for (const item of newTradeItems) {
+      const sec = resolveOrCreateSecurity(item);
+      const ccy = sec.currency.toUpperCase();
+      const entryFx =
+        ccy === "EUR"
+          ? 1.0
+          : item.entryFxRateToEur > 0
+            ? item.entryFxRateToEur
+            : getDefaultFxToEur(ccy);
+      const exitFx =
+        ccy === "EUR"
+          ? 1.0
+          : item.exitFxRateToEur > 0
+            ? item.exitFxRateToEur
+            : entryFx;
+      const persistedGroupId = item.positionGroupKey
+        ? groupKeyToPersistedId.get(item.positionGroupKey) ?? null
+        : null;
+
+      const buyPrice = Number(item.buyPrice ?? 0);
+      const sellPrice =
+        item.action === "NEW_OPEN" ? null : Number(item.sellPrice ?? 0);
+      const endDate = item.action === "NEW_OPEN" ? null : item.endDate;
+
+      insertTradeStmt.run(
+        userId,
+        sec.id,
+        sec.ticker,
+        item.gicsSector?.trim() || sec.gicsSector,
+        item.startDate!,
+        endDate || null,
+        item.shares,
+        buyPrice,
+        sellPrice,
+        ccy,
+        Number(item.initialStopLoss),
+        0,
+        0,
+        entryFx,
+        exitFx,
+        persistedGroupId,
+        item.ibkrRef || null,
+        item.notes ?? null,
+        now,
+        now
+      );
+      importedCount++;
+
+      if (payload.adjustCashBalance) {
+        const entryCostEur = item.shares * buyPrice * entryFx;
+        if (item.action === "NEW_OPEN") {
+          cashDeltaEur -= entryCostEur;
+        } else if (sellPrice !== null) {
+          const exitProceedsEur = item.shares * sellPrice * exitFx;
+          cashDeltaEur += exitProceedsEur - entryCostEur;
+        }
+      }
+    }
+
+    // Apply CLOSE_EXISTING and TRIM_EXISTING chronologically so sequential sells on the same trade succeed
+    const existingTradeMutations = payload.items
+      .filter(
+        (i) => i.action === "CLOSE_EXISTING" || i.action === "TRIM_EXISTING"
+      )
+      .slice()
+      .sort((a, b) => (a.endDate || "").localeCompare(b.endDate || ""));
+
+    const selectTargetTrade = db.prepare(
+      "SELECT * FROM trades WHERE id = ? AND user_id = ?"
+    );
+    const closeTradeStmt = db.prepare(`
+      UPDATE trades SET
+        end_date = ?,
+        sell_price = ?,
+        fx_rate_to_eur = ?,
+        ibkr_ref = COALESCE(?, ibkr_ref),
+        notes = ?,
+        updated_at = ?
+      WHERE id = ? AND user_id = ?
+    `);
+    const updateTrimmedRunnerStmt = db.prepare(`
+      UPDATE trades SET
+        shares = ?,
+        position_group_id = ?,
+        updated_at = ?
+      WHERE id = ? AND user_id = ?
+    `);
+
+    for (const item of existingTradeMutations) {
+      if (!item.matchedOpenTradeId) {
+        throw new Error(
+          `Missing target open trade ID for ${item.ticker} (${item.action}).`
+        );
+      }
+
+      const target = selectTargetTrade.get(
+        item.matchedOpenTradeId,
+        userId
+      ) as unknown as RawTradeRow | undefined;
+
+      if (!target) {
+        throw new Error(
+          `Target open trade #${item.matchedOpenTradeId} for ${item.ticker} was not found.`
+        );
+      }
+      if (target.end_date) {
+        throw new Error(
+          `Target trade #${target.id} (${target.ticker}) is already closed.`
+        );
+      }
+      if (item.shares > target.shares + 1e-6) {
+        throw new Error(
+          `Cannot sell ${item.shares} shares of ${target.ticker} from trade #${target.id} (only ${target.shares} open shares remain).`
+        );
+      }
+
+      // Backfill ISIN on linked security if applicable
+      if (target.security_id && item.isin) {
+        const secRow = findSecById.get(
+          target.security_id,
+          userId
+        ) as unknown as { isin: string | null } | undefined;
+        if (secRow && !secRow.isin) {
+          backfillSecIsin.run(
+            item.isin.trim().toUpperCase(),
+            now,
+            target.security_id,
+            userId
+          );
+        }
+      }
+
+      const ccy = (target.currency || item.currency || "USD").toUpperCase();
+      const exitFx =
+        ccy === "EUR"
+          ? 1.0
+          : item.exitFxRateToEur > 0
+            ? item.exitFxRateToEur
+            : target.fx_rate_to_eur;
+      const sellPrice = Number(item.sellPrice ?? 0);
+      const isFullClose = Math.abs(target.shares - item.shares) <= 1e-6;
+
+      const mergedNote =
+        target.notes && item.notes
+          ? `${target.notes}\n${item.notes}`
+          : item.notes || target.notes || null;
+
+      if (isFullClose) {
+        closeTradeStmt.run(
+          item.endDate!,
+          sellPrice,
+          exitFx,
+          item.ibkrRef || null,
+          mergedNote,
+          now,
+          target.id,
+          userId
+        );
+        closedCount++;
+      } else {
+        const remainingShares = Number((target.shares - item.shares).toFixed(6));
+        const groupId =
+          target.position_group_id ||
+          `grp-${target.id}-${Date.now().toString(36)}`;
+
+        updateTrimmedRunnerStmt.run(remainingShares, groupId, now, target.id, userId);
+
+        insertTradeStmt.run(
+          userId,
+          target.security_id,
+          target.ticker,
+          target.gics_sector,
+          target.start_date,
+          item.endDate!,
+          item.shares,
+          target.buy_price,
+          sellPrice,
+          ccy,
+          target.initial_stop_loss,
+          target.stop_moved ? 1 : 0,
+          target.trimmed_at_2r ? 1 : 0,
+          target.entry_fx_rate_to_eur ?? target.fx_rate_to_eur,
+          exitFx,
+          groupId,
+          item.ibkrRef || null,
+          item.notes ?? null,
+          now,
+          now
+        );
+        trimmedCount++;
+      }
+
+      if (payload.adjustCashBalance) {
+        cashDeltaEur += item.shares * sellPrice * exitFx;
+      }
+    }
+
+    if (payload.adjustCashBalance && Math.abs(cashDeltaEur) > 1e-6) {
+      const userRow = db
+        .prepare("SELECT cash_balance FROM users WHERE id = ?")
+        .get(userId) as unknown as { cash_balance: number } | undefined;
+      if (userRow) {
+        const nextCash = Math.max(
+          0,
+          Number((userRow.cash_balance + cashDeltaEur).toFixed(2))
+        );
+        db.prepare(
+          "UPDATE users SET cash_balance = ?, updated_at = ? WHERE id = ?"
+        ).run(nextCash, now, userId);
+      }
+    }
+
+    db.exec("COMMIT;");
+    return {
+      importedCount,
+      closedCount,
+      trimmedCount,
+      newlyCreatedSecurityIds,
+      cashDeltaEur: Number(cashDeltaEur.toFixed(2)),
+    };
   } catch (err) {
     db.exec("ROLLBACK;");
     throw err;

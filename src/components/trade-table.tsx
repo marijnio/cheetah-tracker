@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   ExternalLink,
   Edit3,
+  Upload,
 } from "lucide-react";
 import type { ComputedTrade } from "@/lib/trade-math";
 import type { SecurityRecord, ForexPairRecord } from "@/lib/db/schema";
@@ -37,6 +38,7 @@ interface TradeTableProps {
   onSyncSecurityQuote?: (securityId: number) => Promise<void>;
   onSyncAllOpenQuotes?: () => Promise<void>;
   onOpenBulkFxSync?: () => void;
+  onOpenIbkrImport?: () => void;
   isSyncingAll?: boolean;
   searchQuery: string;
   onSearchQueryChange: (next: string) => void;
@@ -141,6 +143,7 @@ export function TradeTable({
   onSyncSecurityQuote,
   onSyncAllOpenQuotes,
   onOpenBulkFxSync,
+  onOpenIbkrImport,
   isSyncingAll,
   searchQuery,
   onSearchQueryChange,
@@ -292,6 +295,17 @@ export function TradeTable({
 
         {/* Right: Outlined Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenIbkrImport && (
+            <button
+              type="button"
+              onClick={onOpenIbkrImport}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer shadow-2xs"
+              title="Preview and selectively import trades from an IBKR Flex Query XML export"
+            >
+              <Upload className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>Import IBKR</span>
+            </button>
+          )}
           {staleOpenCount > 0 && onSyncAllOpenQuotes && (
             <button
               type="button"
