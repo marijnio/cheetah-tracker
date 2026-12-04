@@ -274,5 +274,68 @@ export function resolveYahooFinanceUrl(
   return `https://finance.yahoo.com/quote/${safeSymbol}/`;
 }
 
+const DEGIRO_EXCHANGE_TO_YAHOO: Record<
+  string,
+  { suffix: string; defaultCurrency: SupportedCurrency }
+> = {
+  EAM: { suffix: ".AS", defaultCurrency: "EUR" },
+  XAMS: { suffix: ".AS", defaultCurrency: "EUR" },
+  XET: { suffix: ".DE", defaultCurrency: "EUR" },
+  XETA: { suffix: ".DE", defaultCurrency: "EUR" },
+  TDG: { suffix: ".DE", defaultCurrency: "EUR" },
+  FRA: { suffix: ".F", defaultCurrency: "EUR" },
+  XFRA: { suffix: ".F", defaultCurrency: "EUR" },
+  EPA: { suffix: ".PA", defaultCurrency: "EUR" },
+  XPAR: { suffix: ".PA", defaultCurrency: "EUR" },
+  EBR: { suffix: ".BR", defaultCurrency: "EUR" },
+  XBRU: { suffix: ".BR", defaultCurrency: "EUR" },
+  MIL: { suffix: ".MI", defaultCurrency: "EUR" },
+  XMIL: { suffix: ".MI", defaultCurrency: "EUR" },
+  MAD: { suffix: ".MC", defaultCurrency: "EUR" },
+  XMAD: { suffix: ".MC", defaultCurrency: "EUR" },
+  HEL: { suffix: ".HE", defaultCurrency: "EUR" },
+  XHEL: { suffix: ".HE", defaultCurrency: "EUR" },
+  STO: { suffix: ".ST", defaultCurrency: "SEK" },
+  OMX: { suffix: ".ST", defaultCurrency: "SEK" },
+  XSTO: { suffix: ".ST", defaultCurrency: "SEK" },
+  CPH: { suffix: ".CO", defaultCurrency: "DKK" },
+  XCSE: { suffix: ".CO", defaultCurrency: "DKK" },
+  LSE: { suffix: ".L", defaultCurrency: "GBP" },
+  XLON: { suffix: ".L", defaultCurrency: "GBP" },
+  TSE: { suffix: ".TO", defaultCurrency: "CAD" },
+  TOR: { suffix: ".TO", defaultCurrency: "CAD" },
+  XTSE: { suffix: ".TO", defaultCurrency: "CAD" },
+  SWX: { suffix: ".SW", defaultCurrency: "CHF" },
+  SIX: { suffix: ".SW", defaultCurrency: "CHF" },
+  XSWX: { suffix: ".SW", defaultCurrency: "CHF" },
+  NSY: { suffix: "", defaultCurrency: "USD" },
+  NDQ: { suffix: "", defaultCurrency: "USD" },
+  NYSE: { suffix: "", defaultCurrency: "USD" },
+  NASDAQ: { suffix: "", defaultCurrency: "USD" },
+  AMEX: { suffix: "", defaultCurrency: "USD" },
+  ARCA: { suffix: "", defaultCurrency: "USD" },
+  BATS: { suffix: "", defaultCurrency: "USD" },
+  XNYS: { suffix: "", defaultCurrency: "USD" },
+  XNAS: { suffix: "", defaultCurrency: "USD" },
+};
+
+/**
+ * Resolves the expected Yahoo Finance suffix and default currency from a DEGIRO Reference exchange / Venue code.
+ */
+export function getDegiroYahooSuffix(
+  referenceExchange?: string | null,
+  venue?: string | null
+): { suffix: string; defaultCurrency: SupportedCurrency } | null {
+  const ref = referenceExchange?.trim().toUpperCase();
+  if (ref && DEGIRO_EXCHANGE_TO_YAHOO[ref]) {
+    return DEGIRO_EXCHANGE_TO_YAHOO[ref];
+  }
+  const ven = venue?.trim().toUpperCase();
+  if (ven && DEGIRO_EXCHANGE_TO_YAHOO[ven]) {
+    return DEGIRO_EXCHANGE_TO_YAHOO[ven];
+  }
+  return null;
+}
+
 
 

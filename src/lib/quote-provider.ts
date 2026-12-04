@@ -1,5 +1,5 @@
 import YahooFinance from "yahoo-finance2";
-import { mapToYahooTicker } from "./ticker-mapper";
+import { getDegiroYahooSuffix, mapToYahooTicker } from "./ticker-mapper";
 
 export interface YahooQuoteResult {
   symbol: string;
@@ -727,4 +727,120 @@ export async function fetchFrankfurterTimeSeriesToEur(
   }
 
   return { seriesByCurrency, warnings };
+}
+
+/**
+ * Resolves a Yahoo Finance ticker symbol (plus company name & GICS sector) from an ISIN
+ * using Yahoo Finance search, preferring the listing exchange suffix matched to DEGIRO's exchange/venue.
+ */
+export async function resolveYahooTickerByIsin(
+  isin: string,
+  options?: {
+    referenceExchange?: string | null;
+    venue?: string | null;
+    currency?: string | null;
+    productName?: string | null;
+  }
+): Promise<{ ticker: string; name: string | null; sector: string | null } | null> {
+  const cleanedIsin = isin.trim().toUpperCase();
+  const productFallback = options?.productName?.trim() || "";
+  if (!cleanedIsin && !productFallback) return null;
+
+  const queries = [cleanedIsin, productFallback].filter(Boolean);
+  let quotes: Array<Record<string, unknown>> = [];
+
+  for (const q of queries) {
+    try {
+      const res = (await yahooFinance.search(
+        q,
+        { quotesCount: 8, newsCount: 0 },
+        { validateResult: false }
+      )) as { quotes?: Array<Record<string, unknown>> } | undefined;
+
+      const found = (res?.quotes || []).filter((item) => {
+        if (typeof item.symbol !== "string" || !item.symbol.trim()) return false;
+        const qType =
+          typeof item.quoteType === "string"
+            ? item.quoteType.toUpperCase()
+            : "";
+        return !qType || qType !== "OPTION";
+      });
+
+      if (found.length > 0) {
+        quotes = found;
+        break;
+      }
+    } catch {
+      // Try next query or fail gracefully
+    }
+  }
+
+  if (quotes.length === 0) return null;
+
+  const expected = getDegiroYahooSuffix(
+    options?.referenceExchange,
+    options?.venue
+  );
+  const expectedCurrency = (
+    options?.currency ||
+    expected?.defaultCurrency ||
+    ""
+  )
+    .trim()
+    .toUpperCase();
+
+  let bestQuote = quotes[0];
+  let bestScore = -1;
+
+  for (let i = 0; i < quotes.length; i++) {
+    const item = quotes[i];
+    const sym = String(item.symbol).trim().toUpperCase();
+    const qType =
+      typeof item.quoteType === "string" ? item.quoteType.toUpperCase() : "";
+    const itemCcy =
+      typeof item.currency === "string" ? item.currency.toUpperCase() : "";
+
+    let score = 0;
+    if (
+      qType === "EQUITY" ||
+      qType === "ETF" ||
+      qType === "MUTUALFUND" ||
+      qType === "CRYPTOCURRENCY"
+    ) {
+      score += 20;
+    }
+
+    if (expected) {
+      if (expected.suffix === "") {
+        if (!sym.includes(".")) score += 100;
+      } else if (sym.endsWith(expected.suffix.toUpperCase())) {
+        score += 100;
+      }
+    }
+
+    if (expectedCurrency && itemCcy === expectedCurrency) {
+      score += 30;
+    }
+
+    // Slight preference for earlier Yahoo search rank
+    score += Math.max(0, 10 - i);
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestQuote = item;
+    }
+  }
+
+  const rawSector =
+    (typeof bestQuote.sectorDisp === "string" ? bestQuote.sectorDisp : null) ||
+    (typeof bestQuote.sector === "string" ? bestQuote.sector : null);
+
+  return {
+    ticker: String(bestQuote.symbol).trim().toUpperCase(),
+    name:
+      (typeof bestQuote.longname === "string" ? bestQuote.longname : null) ||
+      (typeof bestQuote.shortname === "string" ? bestQuote.shortname : null) ||
+      null,
+    sector: normalizeGicsSector(rawSector),
+  };
 }

@@ -1,7 +1,10 @@
 import type { SecurityRecord, TradeRecord } from "./db/schema";
 import { mapIbkrToYahooTicker } from "./ticker-mapper";
 
+export type BrokerSource = "IBKR" | "DEGIRO";
+
 export interface IbkrStatementMeta {
+  broker?: BrokerSource;
   queryName: string;
   accountId: string;
   fromDate: string | null;
@@ -81,6 +84,8 @@ export interface IbkrMatchedOpenTradeSummary {
 }
 
 export interface IbkrImportCandidate {
+  broker?: BrokerSource;
+  tickerNeedsReview?: boolean;
   candidateId: string;
   kind: IbkrCandidateKind;
   ibkrRef: string;
@@ -247,7 +252,8 @@ export function formatIbkrCommissionNote(
   entryComm: number,
   exitComm: number,
   commissionCurrency: string,
-  includeCommissionsInPrice: boolean
+  includeCommissionsInPrice: boolean,
+  broker: BrokerSource = "IBKR"
 ): string {
   const ccy = (commissionCurrency || "USD").toUpperCase();
   const parts: string[] = [];
@@ -257,11 +263,13 @@ export function formatIbkrCommissionNote(
   if (exitComm > 0.0001) {
     parts.push(`${formatCurrencyValue(exitComm, ccy)} exit`);
   }
+  const label = broker === "DEGIRO" ? "DEGIRO Import" : "IBKR Import";
+  const feeWord = broker === "DEGIRO" ? "Fees" : "Comm";
   if (parts.length === 0) {
-    return "IBKR Import";
+    return label;
   }
   const suffix = includeCommissionsInPrice ? " (included in price)" : "";
-  return `IBKR Import • Comm: ${parts.join(", ")}${suffix}`;
+  return `${label} • ${feeWord}: ${parts.join(", ")}${suffix}`;
 }
 
 /**
@@ -292,6 +300,7 @@ export function parseIbkrFlexXml(xmlText: string): ParsedIbkrXmlOutput {
   const stmtAttrs = flexStmtMatch ? parseAttributes(flexStmtMatch[1]) : {};
 
   const statement: IbkrStatementMeta = {
+    broker: "IBKR",
     queryName: queryAttrs.queryName || "IBKR Flex Query",
     accountId: stmtAttrs.accountId || "",
     fromDate: formatIbkrDate(stmtAttrs.fromDate),
@@ -490,9 +499,18 @@ export function aggregateIbkrOrders(
     if (shares <= EPSILON) continue;
 
     const rawAvgPrice = tradeValue / shares;
-    const sameCcyComm =
-      first.ibCommissionCurrency === first.currency ? totalCommission : 0;
-    const feeAdjust = sameCcyComm + totalTaxes;
+    const fxRateToEur = first.currency === "EUR" ? 1.0 : first.fxRateToBase;
+    let localCurrencyComm = 0;
+    if (first.ibCommissionCurrency === first.currency) {
+      localCurrencyComm = totalCommission;
+    } else if (
+      first.ibCommissionCurrency === "EUR" &&
+      first.currency !== "EUR" &&
+      fxRateToEur > 0
+    ) {
+      localCurrencyComm = totalCommission / fxRateToEur;
+    }
+    const feeAdjust = localCurrencyComm + totalTaxes;
     const netAvgPrice =
       first.buySell === "BUY"
         ? (tradeValue + feeAdjust) / shares
@@ -607,8 +625,11 @@ interface OpenBuyLot {
  * Stage 2: Reconstructs chronological FIFO round-trips, partial trims, open positions, and exit-only sells.
  */
 export function reconstructIbkrCandidates(
-  orders: IbkrAggregatedOrder[]
+  orders: IbkrAggregatedOrder[],
+  broker: BrokerSource = "IBKR"
 ): IbkrImportCandidate[] {
+  const refPrefix = broker === "DEGIRO" ? "degiro:v1" : "ibkr:v1";
+  const grpPrefix = broker === "DEGIRO" ? "degiro-grp" : "ibkr-grp";
   const bySecurity = new Map<string, IbkrAggregatedOrder[]>();
   for (const order of orders) {
     const list = bySecurity.get(order.securityKey);
@@ -663,7 +684,7 @@ export function reconstructIbkrCandidates(
         // assign a shared positionGroupKey so trimmed slices stay linked.
         if (matchedQty < lot.origShares - EPSILON || lot.groupKey !== null) {
           if (!lot.groupKey) {
-            lot.groupKey = `ibkr-grp-${securityKey}-${lot.orderIds[0] || "lot"}`;
+            lot.groupKey = `${grpPrefix}-${securityKey}-${lot.orderIds[0] || "lot"}`;
           }
         }
 
@@ -677,12 +698,13 @@ export function reconstructIbkrCandidates(
           new Set([...lot.orderIds, ...order.orderIds])
         );
         const sliceIdx = closedSliceCounter++;
-        const ibkrRef = `ibkr:v1:${securityKey}:${lot.orderIds.join("+")}->${order.orderIds.join("+")}#${sliceIdx}`;
+        const ibkrRef = `${refPrefix}:${securityKey}:${lot.orderIds.join("+")}->${order.orderIds.join("+")}#${sliceIdx}`;
 
         const rawProfitLocal =
           (order.rawAvgPrice - lot.rawBuyPrice) * matchedQty;
 
         candidates.push({
+          broker,
           candidateId: ibkrRef,
           kind: "CLOSED_ROUND_TRIP",
           ibkrRef,
@@ -742,9 +764,10 @@ export function reconstructIbkrCandidates(
         const inferredBuyPrice =
           proratedCost > 0 ? roundPrice(proratedCost / sellRemaining) : null;
         const sliceIdx = closedSliceCounter++;
-        const ibkrRef = `ibkr:v1:${securityKey}:exit->${order.orderIds.join("+")}#${sliceIdx}`;
+        const ibkrRef = `${refPrefix}:${securityKey}:exit->${order.orderIds.join("+")}#${sliceIdx}`;
 
         candidates.push({
+          broker,
           candidateId: ibkrRef,
           kind: "UNMATCHED_EXIT",
           ibkrRef,
@@ -792,8 +815,9 @@ export function reconstructIbkrCandidates(
       const entryComm = Number(
         ((lot.commission * lot.remainingShares) / lot.origShares).toFixed(4)
       );
-      const ibkrRef = `ibkr:v1:${securityKey}:${lot.orderIds.join("+")}#open${idx}`;
+      const ibkrRef = `${refPrefix}:${securityKey}:${lot.orderIds.join("+")}#open${idx}`;
       candidates.push({
+        broker,
         candidateId: ibkrRef,
         kind: "NEW_OPEN",
         ibkrRef,

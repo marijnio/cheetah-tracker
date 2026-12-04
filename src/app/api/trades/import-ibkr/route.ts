@@ -19,8 +19,10 @@ import {
   parseIbkrFlexXml,
   reconcileIbkrCandidates,
   reconstructIbkrCandidates,
+  type BrokerSource,
 } from "@/lib/ibkr-parser";
-import { fetchYahooQuote } from "@/lib/quote-provider";
+import { parseDegiroTransactionsCsv } from "@/lib/degiro-parser";
+import { fetchYahooQuote, resolveYahooTickerByIsin } from "@/lib/quote-provider";
 import { computePortfolioKPIs, computeTradesWithMetrics } from "@/lib/trade-math";
 
 export const dynamic = "force-dynamic";
@@ -46,45 +48,151 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       mode?: "preview" | "apply";
+      fileContent?: string;
       xmlContent?: string;
+      fileName?: string;
+      brokerHint?: "IBKR" | "DEGIRO" | "AUTO";
       adjustCashBalance?: boolean;
       syncNewSecurityQuotes?: boolean;
       items?: IbkrApprovedImportItem[];
     };
 
     if (body.mode === "preview") {
-      if (typeof body.xmlContent !== "string" || !body.xmlContent.trim()) {
+      const rawContent =
+        typeof body.fileContent === "string"
+          ? body.fileContent
+          : typeof body.xmlContent === "string"
+            ? body.xmlContent
+            : "";
+
+      if (!rawContent.trim()) {
         return NextResponse.json(
-          { error: "Please provide an IBKR Flex Query XML file." },
+          { error: "Please provide an IBKR XML or DEGIRO CSV export file." },
           { status: 400 }
         );
       }
-      if (body.xmlContent.length > MAX_XML_BYTES) {
+      if (rawContent.length > MAX_XML_BYTES) {
         return NextResponse.json(
-          { error: "XML file exceeds the 15 MB limit." },
+          { error: "Import file exceeds the 15 MB limit." },
           { status: 400 }
         );
       }
 
-      const parsed = parseIbkrFlexXml(body.xmlContent);
-      if (parsed.counts.stkExecutions === 0) {
-        return NextResponse.json(
+      const fileNameLower = (body.fileName || "").trim().toLowerCase();
+      const trimmedStart = rawContent.replace(/^\uFEFF/, "").trimStart();
+      const broker: BrokerSource =
+        body.brokerHint === "DEGIRO"
+          ? "DEGIRO"
+          : body.brokerHint === "IBKR"
+            ? "IBKR"
+            : fileNameLower.endsWith(".csv") || !trimmedStart.startsWith("<")
+              ? "DEGIRO"
+              : "IBKR";
+
+      const existingTrades = getAllTrades(auth.user.id);
+      const existingSecurities = getAllSecurities(auth.user.id);
+
+      let parsed;
+      const unresolvedIsins = new Set<string>();
+
+      if (broker === "DEGIRO") {
+        parsed = parseDegiroTransactionsCsv(rawContent);
+        if (parsed.counts.stkExecutions === 0) {
+          return NextResponse.json(
+            {
+              error:
+                "No valid trade rows were found in this DEGIRO CSV export.",
+            },
+            { status: 400 }
+          );
+        }
+
+        // Resolve ISIN -> Yahoo ticker (existing securities first, then Yahoo search)
+        const secByIsin = new Map<string, string>();
+        for (const sec of existingSecurities) {
+          if (sec.isin) {
+            secByIsin.set(sec.isin.trim().toUpperCase(), sec.ticker);
+          }
+        }
+
+        const isinLookupTargets = new Map<
+          string,
           {
-            error: `No stock or ETF executions were found in this IBKR Flex Query (${parsed.counts.ignoredCashRows} FX/Cash rows and ${parsed.counts.ignoredOtherAssetRows} other asset rows ignored).`,
-          },
-          { status: 400 }
-        );
+            referenceExchange: string;
+            currency: string;
+            productName: string;
+          }
+        >();
+
+        for (const exec of parsed.executions) {
+          const isinKey = exec.isin?.trim().toUpperCase();
+          if (!isinKey) continue;
+          if (secByIsin.has(isinKey)) {
+            exec.resolvedTicker = secByIsin.get(isinKey)!;
+          } else if (!isinLookupTargets.has(isinKey)) {
+            isinLookupTargets.set(isinKey, {
+              referenceExchange: exec.listingExchange,
+              currency: exec.currency,
+              productName: exec.description,
+            });
+          }
+        }
+
+        if (isinLookupTargets.size > 0) {
+          const resolvedEntries = await Promise.all(
+            Array.from(isinLookupTargets.entries()).map(
+              async ([isinKey, meta]) => {
+                const hit = await resolveYahooTickerByIsin(isinKey, {
+                  referenceExchange: meta.referenceExchange,
+                  currency: meta.currency,
+                  productName: meta.productName,
+                });
+                return [isinKey, hit?.ticker ?? null] as const;
+              }
+            )
+          );
+
+          const yahooMap = new Map<string, string>();
+          for (const [isinKey, ticker] of resolvedEntries) {
+            if (ticker) {
+              yahooMap.set(isinKey, ticker);
+            } else {
+              unresolvedIsins.add(isinKey);
+            }
+          }
+
+          for (const exec of parsed.executions) {
+            const isinKey = exec.isin?.trim().toUpperCase();
+            if (isinKey && yahooMap.has(isinKey)) {
+              exec.resolvedTicker = yahooMap.get(isinKey)!;
+            }
+          }
+        }
+      } else {
+        parsed = parseIbkrFlexXml(rawContent);
+        if (parsed.counts.stkExecutions === 0) {
+          return NextResponse.json(
+            {
+              error: `No stock or ETF executions were found in this IBKR Flex Query (${parsed.counts.ignoredCashRows} FX/Cash rows and ${parsed.counts.ignoredOtherAssetRows} other asset rows ignored).`,
+            },
+            { status: 400 }
+          );
+        }
       }
 
       const orders = aggregateIbkrOrders(parsed.executions);
-      const rawCandidates = reconstructIbkrCandidates(orders);
-      const existingTrades = getAllTrades(auth.user.id);
-      const existingSecurities = getAllSecurities(auth.user.id);
+      const rawCandidates = reconstructIbkrCandidates(orders, broker);
       const candidates = reconcileIbkrCandidates(
         rawCandidates,
         existingTrades,
         existingSecurities
-      );
+      ).map((cand) => ({
+        ...cand,
+        tickerNeedsReview:
+          broker === "DEGIRO" &&
+          cand.existingSecurityId === null &&
+          (!cand.isin || unresolvedIsins.has(cand.isin.trim().toUpperCase())),
+      }));
       const summary = buildIbkrSummary(parsed, orders, candidates);
 
       const openTrades = existingTrades
@@ -103,6 +211,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         mode: "preview",
+        broker,
         statement: parsed.statement,
         summary,
         candidates,

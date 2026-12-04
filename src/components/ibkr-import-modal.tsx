@@ -22,6 +22,7 @@ import type {
   PublicUser,
 } from "@/lib/db/schema";
 import type {
+  BrokerSource,
   IbkrImportCandidate,
   IbkrParseSummary,
   IbkrStatementMeta,
@@ -46,6 +47,7 @@ interface OpenTradeOption {
 
 interface PreviewResponse {
   mode: "preview";
+  broker?: BrokerSource;
   statement: IbkrStatementMeta;
   summary: IbkrParseSummary;
   candidates: IbkrImportCandidate[];
@@ -124,15 +126,18 @@ function buildCommissionNote(
   entryComm: number,
   exitComm: number,
   commissionCurrency: string,
-  includeInPrice: boolean
+  includeInPrice: boolean,
+  broker: BrokerSource = "IBKR"
 ): string {
   const ccy = (commissionCurrency || "USD").toUpperCase();
   const sym = CURRENCY_SYMBOLS[ccy] ?? `${ccy} `;
   const parts: string[] = [];
   if (entryComm > 0.0001) parts.push(`${sym}${entryComm.toFixed(2)} entry`);
   if (exitComm > 0.0001) parts.push(`${sym}${exitComm.toFixed(2)} exit`);
-  if (parts.length === 0) return "IBKR Import";
-  return `IBKR Import • Comm: ${parts.join(", ")}${
+  const label = broker === "DEGIRO" ? "DEGIRO Import" : "IBKR Import";
+  const feeWord = broker === "DEGIRO" ? "Fees" : "Comm";
+  if (parts.length === 0) return label;
+  return `${label} • ${feeWord}: ${parts.join(", ")}${
     includeInPrice ? " (included in price)" : ""
   }`;
 }
@@ -208,15 +213,15 @@ export function IbkrImportModal({
     setFileName(file.name);
     setIsParsing(true);
     try {
-      const xmlContent = await file.text();
+      const fileContent = await file.text();
       const res = await fetch("/api/trades/import-ibkr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "preview", xmlContent }),
+        body: JSON.stringify({ mode: "preview", fileContent, fileName: file.name }),
       });
       const data = (await res.json()) as PreviewResponse;
       if (!res.ok) {
-        throw new Error(data.error || "Failed to parse IBKR Flex Query XML.");
+        throw new Error(data.error || "Failed to parse broker export file.");
       }
       setPreview(data);
       initDraftsFromPreview(data);
@@ -224,7 +229,7 @@ export function IbkrImportModal({
       setStep("REVIEW");
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Failed to read IBKR XML file."
+        err instanceof Error ? err.message : "Failed to read broker export file."
       );
     } finally {
       setIsParsing(false);
@@ -547,7 +552,8 @@ export function IbkrImportModal({
             c.entryCommission,
             c.exitCommission,
             c.commissionCurrency,
-            includeComm
+            includeComm,
+            c.broker || preview.broker || preview.statement.broker || "IBKR"
           ),
         });
       }
@@ -595,11 +601,11 @@ export function IbkrImportModal({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                Import Trades from IBKR (Flex Query XML)
+                Import Trades (IBKR XML / DEGIRO CSV)
               </h2>
               <p className="text-xs text-slate-500 truncate">
                 {step === "UPLOAD"
-                  ? "Upload your Interactive Brokers Activity Flex Query XML to preview and select trades"
+                  ? "Upload an IBKR Flex Query XML or DEGIRO Transactions CSV to preview and select trades"
                   : `${fileName} • Select the exact trades you want to import`}
               </p>
             </div>
@@ -634,7 +640,7 @@ export function IbkrImportModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".xml,text/xml,application/xml"
+          accept=".xml,.csv,text/xml,application/xml,text/csv"
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) processFile(file);
@@ -682,15 +688,22 @@ export function IbkrImportModal({
               <p className="text-sm font-bold text-slate-900">
                 {isParsing
                   ? `Parsing ${fileName}...`
-                  : "Drop your IBKR Flex Query XML here"}
+                  : "Drop your IBKR XML or DEGIRO CSV here"}
               </p>
               <p className="text-xs text-slate-500 mt-1">
                 or{" "}
                 <span className="text-blue-600 font-semibold underline">
                   browse from your computer
-                </span>{" "}
-                (.xml)
+                </span>
               </p>
+              <div className="flex items-center justify-center gap-2 mt-3">
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                  IBKR Flex Query .xml
+                </span>
+                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-medium">
+                  DEGIRO Transactions .csv
+                </span>
+              </div>
               <p className="text-[11px] text-slate-400 mt-3">
                 Nothing is imported automatically — you will review and check
                 individual trades on the next screen.
@@ -703,7 +716,7 @@ export function IbkrImportModal({
                 onClick={() => setShowGuide((v) => !v)}
                 className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-slate-700 hover:bg-slate-100/70 transition-colors cursor-pointer"
               >
-                <span>How to export an Activity Flex Query XML from IBKR</span>
+                <span>How to export trades from IBKR or DEGIRO</span>
                 {showGuide ? (
                   <ChevronDown className="w-4 h-4 text-slate-400" />
                 ) : (
@@ -711,22 +724,20 @@ export function IbkrImportModal({
                 )}
               </button>
               {showGuide && (
-                <div className="px-4 pb-4 pt-1 text-xs text-slate-600 space-y-1.5 border-t border-slate-200/70">
-                  <p>
-                    1. In IBKR Client Portal, go to{" "}
-                    <strong>Performance &amp; Reports → Flex Queries</strong>.
-                  </p>
-                  <p>
-                    2. Create or edit an <strong>Activity Flex Query</strong> and
-                    enable <strong>Trades → Executions</strong> (include Symbol,
-                    ISIN, Listing Exchange, Currency, FX Rate to Base, Quantity,
-                    Trade Price, IB Commission, Order ID, Cost, Realized P&amp;L).
-                  </p>
-                  <p>
-                    3. Under Delivery Configuration, set Format to{" "}
-                    <strong>XML</strong> and run the query. FX/Cash rows are
-                    filtered out automatically.
-                  </p>
+                <div className="px-4 pb-4 pt-2 text-xs text-slate-600 space-y-2.5 border-t border-slate-200/70">
+                  <div>
+                    <p className="font-bold text-slate-800">IBKR (Activity Flex Query XML)</p>
+                    <p>
+                      Go to <strong>Performance &amp; Reports → Flex Queries</strong>, enable{" "}
+                      <strong>Trades → Executions</strong> (with Symbol, ISIN, Listing Exchange, Currency, FX Rate to Base, Quantity, Trade Price, IB Commission, Order ID, Cost, Realized P&amp;L), set Format to <strong>XML</strong>, and export.
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-bold text-slate-800">DEGIRO (Transactions CSV)</p>
+                    <p>
+                      Go to <strong>Activity → Transactions</strong>, choose your date range, and click <strong>Export → CSV</strong>. Tickers are resolved automatically via ISIN and Yahoo Finance.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
@@ -741,6 +752,9 @@ export function IbkrImportModal({
               {/* Summary Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                  <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 font-bold text-[10px] uppercase tracking-wide">
+                    {preview.broker || preview.statement.broker || "IBKR"}
+                  </span>
                   <span className="font-bold text-slate-900">
                     {preview.statement.queryName}
                   </span>
@@ -870,7 +884,7 @@ export function IbkrImportModal({
                       className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                     />
                     <span>
-                      Include IBKR commissions in Buy/Sell prices{" "}
+                      Include broker fees/commissions in Buy/Sell prices{" "}
                       <span className="text-slate-400">
                         (otherwise saved in notes)
                       </span>
@@ -1153,6 +1167,15 @@ export function IbkrImportModal({
                                       New
                                     </span>
                                   )}
+                                  {c.tickerNeedsReview &&
+                                    draft.tickerOverride === c.resolvedTicker && (
+                                      <span
+                                        title="ISIN could not be auto-resolved — click the ticker to enter the Yahoo Finance symbol"
+                                        className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold"
+                                      >
+                                        Verify ticker
+                                      </span>
+                                    )}
                                 </div>
                                 <div
                                   className="text-[11px] text-slate-500 truncate max-w-[200px] mt-0.5"

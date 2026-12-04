@@ -1221,7 +1221,7 @@ export function DashboardClient({
           }
           const summaryText =
             parts.length > 0 ? parts.join(", ") : "Import completed";
-          flashNotification(`IBKR Import: ${summaryText}.`, {
+          flashNotification(`Broker Import: ${summaryText}.`, {
             label: "Update All FX Rates →",
             onClick: () => setIsBulkFxModalOpen(true),
           });

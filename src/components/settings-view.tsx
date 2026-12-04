@@ -399,7 +399,7 @@ export function SettingsView({
             <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="text-xs font-bold text-slate-900">
-                  Import Trades from IBKR (Flex Query XML)
+                  Import Trades from Broker (IBKR XML / DEGIRO CSV)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Preview executions, set Initial Stop Losses, and selectively
@@ -413,7 +413,7 @@ export function SettingsView({
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer"
               >
                 <FileCode2 className="w-3.5 h-3.5" />
-                <span>Import IBKR XML...</span>
+                <span>Import Broker File...</span>
               </button>
             </div>
           )}

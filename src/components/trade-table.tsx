@@ -300,10 +300,10 @@ export function TradeTable({
               type="button"
               onClick={onOpenIbkrImport}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer shadow-2xs"
-              title="Preview and selectively import trades from an IBKR Flex Query XML export"
+              title="Preview and selectively import trades from IBKR XML or DEGIRO CSV"
             >
               <Upload className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>Import IBKR</span>
+              <span>Import Trades</span>
             </button>
           )}
           {staleOpenCount > 0 && onSyncAllOpenQuotes && (
