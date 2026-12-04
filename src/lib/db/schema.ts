@@ -238,7 +238,6 @@ export const SCHEMA_DDL = `
   CREATE INDEX IF NOT EXISTS idx_trades_start_date ON trades(start_date);
   CREATE INDEX IF NOT EXISTS idx_trades_end_date ON trades(end_date);
   CREATE INDEX IF NOT EXISTS idx_trades_ticker ON trades(ticker);
-  CREATE INDEX IF NOT EXISTS idx_trades_ibkr_ref ON trades(ibkr_ref);
 
   CREATE TABLE IF NOT EXISTS quote_cache (
     ticker TEXT PRIMARY KEY,
