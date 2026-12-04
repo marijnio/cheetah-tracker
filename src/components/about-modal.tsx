@@ -17,6 +17,7 @@ import {
   APP_BUILD_LABEL,
   GITHUB_REPO_URL,
 } from "@/lib/version";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 
 interface AboutModalProps {
   isOpen: boolean;
@@ -45,6 +46,8 @@ function formatBuildTime(isoString: string | null): string {
 export function AboutModal({ isOpen, onClose, version }: AboutModalProps) {
   const [copied, setCopied] = useState(false);
 
+  useBodyScrollLock(isOpen);
+
   if (!isOpen) return null;
 
   const displayVersion = version || APP_VERSION;
@@ -61,20 +64,22 @@ export function AboutModal({ isOpen, onClose, version }: AboutModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex justify-center p-2 sm:p-4 bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto overscroll-contain"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200/80 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200/80 w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4.5 border-b border-slate-100 bg-slate-50/50">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-blue-50 text-blue-600 rounded-xl border border-blue-100">
+        <div className="flex items-start justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4.5 border-b border-slate-100 bg-slate-50/50 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 bg-blue-50 text-blue-600 rounded-xl border border-blue-100 shrink-0">
               <Info className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-base font-bold text-slate-900">
                 About Trade Tracker
               </h2>
@@ -86,14 +91,15 @@ export function AboutModal({ isOpen, onClose, version }: AboutModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+            aria-label="Close modal"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Modal Content */}
-        <div className="p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
           <div className="flex items-center gap-3.5 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
             <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 shadow-xs flex items-center justify-center bg-white border border-slate-200/60">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -104,7 +110,7 @@ export function AboutModal({ isOpen, onClose, version }: AboutModalProps) {
               />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-sm text-slate-900">
                   Cheetah Trade Tracker
                 </span>
@@ -192,7 +198,7 @@ export function AboutModal({ isOpen, onClose, version }: AboutModalProps) {
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between">
+        <div className="px-4 sm:px-6 py-3.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between shrink-0">
           <span className="text-[11px] text-slate-400 font-mono">
             /api/version
           </span>

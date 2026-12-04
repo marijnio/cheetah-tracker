@@ -18,6 +18,7 @@ import {
   FileCode2,
 } from "lucide-react";
 import type { PublicUser } from "@/lib/db/schema";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 
 interface SettingsViewProps {
   currentUser: PublicUser;
@@ -74,6 +75,8 @@ export function SettingsView({
   const [clearConfirmText, setClearConfirmText] = useState("");
   const [isClearing, setIsClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
+
+  useBodyScrollLock(isClearModalOpen);
 
   const fetchUsers = async () => {
     if (!currentUser.isAdmin) return;
@@ -717,74 +720,80 @@ export function SettingsView({
 
       {/* Type-to-confirm Danger Zone Modal */}
       {isClearModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl p-6 space-y-4">
-            <div className="flex items-center gap-2.5 text-rose-700">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h3 className="text-sm font-bold">
-                Are you absolutely sure?
-              </h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto overscroll-contain"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto">
+            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
+              <div className="flex items-center gap-2.5 text-rose-700">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-bold">
+                  Are you absolutely sure?
+                </h3>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This action cannot be undone. It will permanently delete all{" "}
+                <span className="font-bold text-slate-900">{tradeCount} trades</span>{" "}
+                and{" "}
+                <span className="font-bold text-slate-900">
+                  {securityCount} securities
+                </span>{" "}
+                from <span className="font-bold">{currentUser.username}</span>
+                &apos;s portfolio. Export an XML backup first if you want to keep a
+                copy.
+              </p>
+
+              {clearError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+                  {clearError}
+                </div>
+              )}
+
+              <form onSubmit={handleConfirmClear} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Please type{" "}
+                    <span className="font-mono font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
+                      {currentUser.username}
+                    </span>{" "}
+                    to confirm.
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={clearConfirmText}
+                    onChange={(e) => setClearConfirmText(e.target.value)}
+                    placeholder={currentUser.username}
+                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsClearModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      isClearing ||
+                      clearConfirmText.trim().toLowerCase() !==
+                        currentUser.username.toLowerCase()
+                    }
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {isClearing
+                      ? "Clearing..."
+                      : "I understand, clear my portfolio"}
+                  </button>
+                </div>
+              </form>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              This action cannot be undone. It will permanently delete all{" "}
-              <span className="font-bold text-slate-900">{tradeCount} trades</span>{" "}
-              and{" "}
-              <span className="font-bold text-slate-900">
-                {securityCount} securities
-              </span>{" "}
-              from <span className="font-bold">{currentUser.username}</span>
-              &apos;s portfolio. Export an XML backup first if you want to keep a
-              copy.
-            </p>
-
-            {clearError && (
-              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
-                {clearError}
-              </div>
-            )}
-
-            <form onSubmit={handleConfirmClear} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Please type{" "}
-                  <span className="font-mono font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
-                    {currentUser.username}
-                  </span>{" "}
-                  to confirm.
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={clearConfirmText}
-                  onChange={(e) => setClearConfirmText(e.target.value)}
-                  placeholder={currentUser.username}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsClearModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    isClearing ||
-                    clearConfirmText.trim().toLowerCase() !==
-                      currentUser.username.toLowerCase()
-                  }
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-xs font-bold cursor-pointer"
-                >
-                  {isClearing
-                    ? "Clearing..."
-                    : "I understand, clear my portfolio"}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

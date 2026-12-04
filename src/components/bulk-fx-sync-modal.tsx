@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ComputedTrade, PortfolioKPIs } from "@/lib/trade-math";
 import type { SecurityRecord, ForexPairRecord } from "@/lib/db/schema";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 
 interface LivePairChangeItem {
   pairId: number;
@@ -103,6 +104,8 @@ export function BulkFxSyncModal({
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [refreshTick, setRefreshTick] = useState(0);
+
+  useBodyScrollLock(isOpen);
 
   const fetchPreview = useCallback(
     async (signal?: AbortSignal) => {
@@ -241,9 +244,9 @@ export function BulkFxSyncModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex justify-center bg-slate-900/40 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto overscroll-contain"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+      <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-slate-100 bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -272,7 +275,7 @@ export function BulkFxSyncModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0 overscroll-contain">
           {/* Scope Toggles + Refresh */}
           <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">

@@ -33,6 +33,7 @@ import { AboutModal } from "./about-modal";
 import { BulkFxSyncModal } from "./bulk-fx-sync-modal";
 import { IbkrImportModal } from "./ibkr-import-modal";
 import { APP_VERSION, APP_BUILD_LABEL } from "@/lib/version";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 import {
   type ComputedTrade,
   type PortfolioKPIs,
@@ -466,7 +467,7 @@ export function DashboardClient({
 
   const handleCreateSecurity = async (
     data: NewSecurityInput & { syncQuoteNow?: boolean }
-  ) => {
+  ): Promise<SecurityRecord> => {
     const res = await fetch("/api/securities", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -477,12 +478,13 @@ export function DashboardClient({
       throw new Error(payload.error || "Failed to create security");
     }
     applyServerPayload(payload);
+    return payload.security as SecurityRecord;
   };
 
   const handleUpdateSecurity = async (
     id: number,
     data: Partial<NewSecurityInput> & { syncQuote?: boolean }
-  ) => {
+  ): Promise<SecurityRecord> => {
     const res = await fetch(`/api/securities/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -493,6 +495,26 @@ export function DashboardClient({
       throw new Error(payload.error || "Failed to update security");
     }
     applyServerPayload(payload);
+    return payload.security as SecurityRecord;
+  };
+
+  const handleSyncSecurityQuote = async (
+    secId: number
+  ): Promise<{ security: SecurityRecord | null; error?: string }> => {
+    const res = await fetch(`/api/securities/${secId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ syncQuote: true }),
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      throw new Error(payload.error || "Failed to fetch latest quote");
+    }
+    applyServerPayload(payload);
+    return {
+      security: (payload.security as SecurityRecord) ?? null,
+      error: typeof payload.error === "string" ? payload.error : undefined,
+    };
   };
 
   const handleDeleteSecurity = async (sec: SecurityRecord) => {
@@ -600,14 +622,7 @@ export function DashboardClient({
     }
   }, [currentTotalEquity]);
 
-  React.useEffect(() => {
-    if (!isMobileSidebarOpen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [isMobileSidebarOpen]);
+  useBodyScrollLock(isMobileSidebarOpen);
 
   const navMenuItems = [
     {
@@ -1170,6 +1185,8 @@ export function DashboardClient({
         cashBalance={cashBalance}
         mode={modalMode}
         onNavigateToSecurities={() => setActiveSection("SECURITIES")}
+        onCreateSecurity={handleCreateSecurity}
+        onSyncSecurityQuote={handleSyncSecurityQuote}
         onOpenPositionSizer={handleOpenPositionSizer}
         onSyncLiveFx={() => handleBatchSync("FOREX_ONLY")}
       />

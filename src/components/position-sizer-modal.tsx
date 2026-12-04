@@ -14,6 +14,7 @@ import {
   Info,
 } from "lucide-react";
 import type { SecurityRecord, ForexPairRecord } from "@/lib/db/schema";
+import { useBodyScrollLock } from "@/lib/use-body-scroll-lock";
 
 interface PositionSizerModalProps {
   isOpen: boolean;
@@ -62,6 +63,8 @@ export function PositionSizerModal({
   const [selectedSecurityId, setSelectedSecurityId] = useState<string>("");
   const [buyPrice, setBuyPrice] = useState<string>("");
   const [stopLoss, setStopLoss] = useState<string>("");
+
+  useBodyScrollLock(isOpen);
 
   // Load saved equity from localStorage
   useEffect(() => {
@@ -206,11 +209,11 @@ export function PositionSizerModal({
       <div
         role="dialog"
         aria-modal="true"
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
+        className="fixed inset-0 z-50 flex justify-center p-2 sm:p-6 overflow-y-auto overscroll-contain bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150"
       >
-        <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-2xl overflow-hidden flex flex-col my-auto">
+        <div className="bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-2xl overflow-hidden flex flex-col max-h-[min(100%,calc(100dvh-1rem))] sm:max-h-[min(100%,90dvh)] my-auto">
           {/* Header */}
-          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex items-start justify-between gap-2 bg-slate-50/70">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex items-start justify-between gap-2 bg-slate-50/70 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs shrink-0">
                 <ShieldCheck className="w-5 h-5 stroke-[2.2]" />
@@ -233,12 +236,13 @@ export function PositionSizerModal({
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer shrink-0"
+              aria-label="Close modal"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto max-h-[82dvh]">
+          <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto flex-1 min-h-0 overscroll-contain">
             {/* Informational Guidance Box */}
             <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200/80 text-xs text-blue-900 flex items-start gap-3">
               <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
@@ -506,7 +510,7 @@ export function PositionSizerModal({
           </div>
 
           {/* Footer Actions */}
-          <div className="px-5 py-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-t border-slate-100 flex items-center justify-between bg-slate-50/50 shrink-0">
             <button
               type="button"
               onClick={onClose}
